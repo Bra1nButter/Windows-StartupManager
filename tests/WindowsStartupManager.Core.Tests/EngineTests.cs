@@ -502,4 +502,312 @@ public class EngineTests
         Assert.NotNull(items);
         // Under Windows, there is almost always at least 0 or more items in HKCU/HKLM/Startup
     }
+
+    [Fact]
+    public async Task DefaultSampleProfile_FullExecution_RunsAllNodesToSuccess()
+    {
+        var proc = new MockProcessRunner();
+        var notify = new MockNotificationService();
+        var load = new MockSystemLoadMonitor { SimulatedCpu = 10.0, SimulatedRamMb = 8192 };
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var repo = new JsonProfileRepository();
+        var profile = repo.CreateDefaultSampleProfile();
+
+        // Ensure loop iterations and delay are quick for test
+        var loopNode = profile.Nodes.FirstOrDefault(n => n.Id == "node_loop_health");
+        Assert.NotNull(loopNode);
+        loopNode.LoopMaxIterations = 2;
+        loopNode.LoopDelayMs = 1;
+
+        var delayNodes = profile.Nodes.Where(n => n.Type == StartupNodeType.Delay).ToList();
+        foreach (var d in delayNodes)
+        {
+            d.DelayMilliseconds = 5;
+        }
+
+        foreach (var g in profile.Groups)
+        {
+            g.GroupDelayMs = 5;
+        }
+
+        await engine.ExecuteProfileAsync(profile);
+
+        // In the default sample profile, cmd.exe exists, so Condition "Проверка сети" takes the "True" branch.
+        // Therefore, node_notify_offline ("Автономный режим") is properly skipped.
+        var offlineNode = profile.Nodes.First(n => n.Id == "node_notify_offline");
+        Assert.Equal(NodeExecutionState.Skipped, offlineNode.ExecutionState);
+
+        // All active path nodes must succeed (none skipped or failed)
+        var activeNodes = profile.Nodes.Where(n => n.Id != "node_notify_offline").ToList();
+        foreach (var node in activeNodes)
+        {
+            Assert.True(node.ExecutionState == NodeExecutionState.Succeeded, 
+                $"Node '{node.Title}' ({node.Id}, {node.Type}) expected Succeeded but was {node.ExecutionState}. Error: {node.LastError}");
+        }
+
+        var convergedNode = profile.Nodes.First(n => n.Id == "node_converged_app");
+        Assert.Equal(NodeExecutionState.Succeeded, convergedNode.ExecutionState);
+
+        var finalNotifyNode = profile.Nodes.First(n => n.Id == "node_final_notify");
+        Assert.Equal(NodeExecutionState.Succeeded, finalNotifyNode.ExecutionState);
+    }
+
+    [Fact]
+    public async Task LoopNode_WithLoopBody_ExecutesEachIteration()
+    {
+        var proc = new MockProcessRunner();
+        var notify = new MockNotificationService();
+        var load = new MockSystemLoadMonitor();
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var profile = new StartupProfile { Name = "Loop Body Test" };
+
+        var loopNode = new StartupNode
+        {
+            Id = "loop_master",
+            Title = "Master Loop",
+            Type = StartupNodeType.Loop,
+            LoopType = LoopType.ForCount,
+            LoopMaxIterations = 3,
+            LoopDelayMs = 5
+        };
+
+        var bodyAction = new StartupNode
+        {
+            Id = "loop_body_action",
+            Title = "Body Action",
+            Type = StartupNodeType.Process,
+            ExecutablePath = "ping_service.exe"
+        };
+
+        var completedAction = new StartupNode
+        {
+            Id = "after_loop_action",
+            Title = "Done Action",
+            Type = StartupNodeType.Process,
+            ExecutablePath = "summary.exe"
+        };
+
+        profile.Nodes.AddRange([loopNode, bodyAction, completedAction]);
+        profile.Connections.Add(new NodeConnection(loopNode.Id, bodyAction.Id, "LoopBody", "Input"));
+        profile.Connections.Add(new NodeConnection(loopNode.Id, completedAction.Id, "Completed", "Input"));
+
+        await engine.ExecuteProfileAsync(profile);
+
+        Assert.Equal(NodeExecutionState.Succeeded, loopNode.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, bodyAction.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, completedAction.ExecutionState);
+
+        // Body action must have been executed 3 times (once per iteration)
+        int bodyRunCount = proc.ExecutedCommands.Count(c => c == "ping_service.exe");
+        Assert.Equal(3, bodyRunCount);
+
+        // Completed action must have been executed exactly once
+        int completedRunCount = proc.ExecutedCommands.Count(c => c == "summary.exe");
+        Assert.Equal(1, completedRunCount);
+    }
+
+    private class StepCountingProcessRunner : IProcessRunner
+    {
+        private int _callCount = 0;
+        public int CallCount => _callCount;
+        public int FailUntilAttempt { get; set; } = 2;
+
+        public Task<ProcessRunResult> RunProcessAsync(
+            string executable, 
+            string arguments, 
+            string? workingDirectory = null, 
+            bool runAsAdmin = false, 
+            ProcessWindowMode windowMode = ProcessWindowMode.Normal, 
+            bool waitForExit = true, 
+            int timeoutSeconds = 60, 
+            CancellationToken cancellationToken = default)
+        {
+            int current = Interlocked.Increment(ref _callCount);
+            if (current < FailUntilAttempt)
+            {
+                return Task.FromResult(new ProcessRunResult(1, string.Empty, "Simulated Error", 0));
+            }
+            return Task.FromResult(new ProcessRunResult(0, "Success", string.Empty, 0));
+        }
+    }
+
+    [Fact]
+    public async Task LoopNode_RetryUntilSuccess_StopsOnSuccess()
+    {
+        var proc = new StepCountingProcessRunner { FailUntilAttempt = 2 };
+        var notify = new MockNotificationService();
+        var load = new MockSystemLoadMonitor();
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var profile = new StartupProfile { Name = "Loop Retry Test" };
+
+        var loopNode = new StartupNode
+        {
+            Id = "loop_retry",
+            Title = "Retry Loop",
+            Type = StartupNodeType.Loop,
+            LoopType = LoopType.RetryUntilSuccess,
+            LoopMaxIterations = 5,
+            LoopDelayMs = 5,
+            LoopBreakOnSuccess = true
+        };
+
+        var bodyAction = new StartupNode
+        {
+            Id = "retry_body",
+            Title = "Retry Target",
+            Type = StartupNodeType.Process,
+            ExecutablePath = "connect_db.exe",
+            WaitForExit = true
+        };
+
+        profile.Nodes.AddRange([loopNode, bodyAction]);
+        profile.Connections.Add(new NodeConnection(loopNode.Id, bodyAction.Id, "LoopBody", "Input"));
+
+        await engine.ExecuteProfileAsync(profile);
+
+        Assert.Equal(NodeExecutionState.Succeeded, loopNode.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, bodyAction.ExecutionState);
+
+        // Body must have run exactly 2 times and stopped early before iteration 5
+        Assert.Equal(2, proc.CallCount);
+        Assert.Equal(2, loopNode.CurrentIteration);
+    }
+
+    [Theory]
+    [InlineData(GateType.And, true, true, true)]
+    [InlineData(GateType.And, true, false, false)]
+    [InlineData(GateType.Or, true, false, true)]
+    [InlineData(GateType.Or, false, false, false)]
+    [InlineData(GateType.Xor, true, false, true)]
+    [InlineData(GateType.Xor, true, true, false)]
+    [InlineData(GateType.Not, true, false, false)]
+    [InlineData(GateType.Not, false, false, true)]
+    public async Task GateNode_LogicEvaluation_CorrectBranchTaken(GateType gateType, bool inAVal, bool inBVal, bool expectTrueOutput)
+    {
+        var proc = new MockProcessRunner();
+        var notify = new MockNotificationService();
+        var load = new MockSystemLoadMonitor();
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var profile = new StartupProfile { Name = "Gate Logic Test" };
+
+        var inA = new StartupNode
+        {
+            Id = "inA",
+            Title = "Input A",
+            Type = StartupNodeType.Condition,
+            ConditionType = ConditionType.DayOfWeek,
+            ConditionValue = DateTime.Now.DayOfWeek.ToString(),
+            InvertCondition = !inAVal
+        };
+
+        var gate = new StartupNode
+        {
+            Id = "gate",
+            Title = "Logic Gate",
+            Type = StartupNodeType.Gate,
+            GateType = gateType,
+            MultiInputMode = MultiInputMode.WaitAll
+        };
+
+        var trueTarget = new StartupNode { Id = "onOutput", Title = "Output Target", Type = StartupNodeType.Process, ExecutablePath = "true_out.exe" };
+        var falseTarget = new StartupNode { Id = "onFailure", Title = "Failure Target", Type = StartupNodeType.Process, ExecutablePath = "false_out.exe" };
+
+        profile.Nodes.AddRange([inA, gate, trueTarget, falseTarget]);
+        profile.Connections.Add(new NodeConnection(inA.Id, gate.Id, "True", "Input"));
+        profile.Connections.Add(new NodeConnection(gate.Id, trueTarget.Id, "Output", "Input"));
+        profile.Connections.Add(new NodeConnection(gate.Id, falseTarget.Id, "Failure", "Input"));
+
+        if (gateType != GateType.Not)
+        {
+            var inB = new StartupNode
+            {
+                Id = "inB",
+                Title = "Input B",
+                Type = StartupNodeType.Condition,
+                ConditionType = ConditionType.DayOfWeek,
+                ConditionValue = DateTime.Now.DayOfWeek.ToString(),
+                InvertCondition = !inBVal
+            };
+            profile.Nodes.Add(inB);
+            profile.Connections.Add(new NodeConnection(inB.Id, gate.Id, "True", "Input"));
+        }
+
+        await engine.ExecuteProfileAsync(profile);
+
+        Assert.Equal(NodeExecutionState.Succeeded, gate.ExecutionState);
+        if (expectTrueOutput)
+        {
+            Assert.Equal(NodeExecutionState.Succeeded, trueTarget.ExecutionState);
+            Assert.Equal(NodeExecutionState.Skipped, falseTarget.ExecutionState);
+        }
+        else
+        {
+            Assert.Equal(NodeExecutionState.Skipped, trueTarget.ExecutionState);
+            Assert.Equal(NodeExecutionState.Succeeded, falseTarget.ExecutionState);
+        }
+    }
+
+    [Fact]
+    public async Task GroupExecution_Sequential_ExecutesInOrder()
+    {
+        var proc = new MockProcessRunner();
+        var notify = new MockNotificationService();
+        var load = new MockSystemLoadMonitor();
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var profile = new StartupProfile { Name = "Sequential Group Test" };
+        var group = new NodeGroup
+        {
+            Id = "grp_seq",
+            Title = "Sequential Group",
+            ExecutionMode = GroupExecutionMode.Sequential,
+            GroupDelayMs = 5
+        };
+
+        var n1 = new StartupNode { Id = "n1", GroupId = group.Id, OrderIndex = 0, Title = "Node 1", Type = StartupNodeType.Process, ExecutablePath = "step1.exe" };
+        var n2 = new StartupNode { Id = "n2", GroupId = group.Id, OrderIndex = 1, Title = "Node 2", Type = StartupNodeType.Process, ExecutablePath = "step2.exe" };
+        var n3 = new StartupNode { Id = "n3", GroupId = group.Id, OrderIndex = 2, Title = "Node 3", Type = StartupNodeType.Process, ExecutablePath = "step3.exe" };
+
+        profile.Groups.Add(group);
+        profile.Nodes.AddRange([n3, n1, n2]); // Unordered in list to verify OrderIndex sorting
+
+        await engine.ExecuteProfileAsync(profile);
+
+        Assert.Equal(NodeExecutionState.Succeeded, n1.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, n2.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, n3.ExecutionState);
+
+        Assert.Equal(3, proc.ExecutedCommands.Count);
+        Assert.Equal("step1.exe", proc.ExecutedCommands[0]);
+        Assert.Equal("step2.exe", proc.ExecutedCommands[1]);
+        Assert.Equal("step3.exe", proc.ExecutedCommands[2]);
+    }
+
+    [Fact]
+    public void NotificationService_EncodesScriptCorrectly()
+    {
+        string rawTitle = "Danger <&> Test";
+        string rawMessage = "PowerShell 'Quotes' & <Tags>";
+        string xmlTitle = System.Security.SecurityElement.Escape(rawTitle)!;
+        string xmlMsg = System.Security.SecurityElement.Escape(rawMessage)!;
+
+        string script = WindowsActionCenterNotificationService.BuildPowerShellScript(xmlTitle, xmlMsg, silent: true);
+
+        Assert.Contains("Danger &lt;&amp;&gt; Test", script);
+        Assert.Contains("PowerShell &apos;Quotes&apos; &amp; &lt;Tags&gt;", script);
+        Assert.Contains("<audio silent=\"true\" />", script);
+
+        // Verify Base64 UTF-16LE round trip
+        byte[] bytes = System.Text.Encoding.Unicode.GetBytes(script);
+        string base64 = Convert.ToBase64String(bytes);
+
+        byte[] decodedBytes = Convert.FromBase64String(base64);
+        string decodedScript = System.Text.Encoding.Unicode.GetString(decodedBytes);
+
+        Assert.Equal(script, decodedScript);
+    }
 }

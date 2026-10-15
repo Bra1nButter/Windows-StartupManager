@@ -32,6 +32,22 @@ public partial class MainWindow : Window
             WindowState = WindowState.Minimized;
         }
 
+        // Check for --profile <name>
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], "--profile", StringComparison.OrdinalIgnoreCase))
+            {
+                string targetProfileName = args[i + 1];
+                var matched = ViewModel.Profiles.FirstOrDefault(p =>
+                    string.Equals(p.Name, targetProfileName, StringComparison.OrdinalIgnoreCase));
+                if (matched != null)
+                {
+                    ViewModel.CurrentProfile = matched;
+                }
+                break;
+            }
+        }
+
         if (autorun)
         {
             // If launched at Windows startup, wait briefly for desktop environment to settle then run profile

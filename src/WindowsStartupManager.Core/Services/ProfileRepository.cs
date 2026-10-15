@@ -263,7 +263,7 @@ public class JsonProfileRepository : IProfileRepository
         profile.Connections.Add(new NodeConnection(nLoadGuard.Id, nLoopCheck.Id, "Output", "Input"));
 
         // 7. LoopCheck -> Converged App (Input 2 - MULTI INPUT CONVERGENCE!)
-        profile.Connections.Add(new NodeConnection(nLoopCheck.Id, nAppLaunch.Id, "Output", "Input"));
+        profile.Connections.Add(new NodeConnection(nLoopCheck.Id, nAppLaunch.Id, "Completed", "Input"));
 
         // 8. Converged App -> FinalNotice
         profile.Connections.Add(new NodeConnection(nAppLaunch.Id, nFinalNotice.Id, "Output", "Input"));

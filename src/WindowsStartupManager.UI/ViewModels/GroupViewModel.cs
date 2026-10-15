@@ -53,6 +53,8 @@ public class GroupViewModel : ViewModelBase
         }
     }
 
+    private double _expandedHeight = 280;
+
     public bool IsCollapsed
     {
         get => Model.IsCollapsed;
@@ -61,6 +63,15 @@ public class GroupViewModel : ViewModelBase
             if (Model.IsCollapsed != value)
             {
                 Model.IsCollapsed = value;
+                if (value)
+                {
+                    _expandedHeight = Size.Height > 50 ? Size.Height : 280;
+                    Size = new Size(Size.Width, 38);
+                }
+                else
+                {
+                    Size = new Size(Size.Width, _expandedHeight > 50 ? _expandedHeight : 280);
+                }
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CollapseIcon));
             }

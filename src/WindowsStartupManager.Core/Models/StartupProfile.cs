@@ -27,11 +27,20 @@ public class StartupProfile
 
     /// <summary>
     /// Gets all nodes that have no incoming connections (roots of execution).
+    /// For groups configured with Sequential execution mode, only the first node by OrderIndex is a root.
     /// </summary>
     public IEnumerable<StartupNode> GetRootNodes()
     {
         var targetNodeIds = new HashSet<string>(Connections.Select(c => c.TargetNodeId));
-        return Nodes.Where(n => !targetNodeIds.Contains(n.Id));
+        var seqGroupIds = Groups.Where(g => g.ExecutionMode == GroupExecutionMode.Sequential).Select(g => g.Id).ToHashSet();
+        var nonRootSeqNodeIds = Nodes
+            .Where(n => !string.IsNullOrEmpty(n.GroupId) && seqGroupIds.Contains(n.GroupId!))
+            .GroupBy(n => n.GroupId!)
+            .SelectMany(g => g.OrderBy(n => n.OrderIndex).Skip(1))
+            .Select(n => n.Id)
+            .ToHashSet();
+
+        return Nodes.Where(n => !targetNodeIds.Contains(n.Id) && !nonRootSeqNodeIds.Contains(n.Id));
     }
 
     /// <summary>

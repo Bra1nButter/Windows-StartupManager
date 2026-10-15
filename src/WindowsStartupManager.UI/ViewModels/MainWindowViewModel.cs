@@ -161,7 +161,13 @@ public class MainWindowViewModel : ViewModelBase
     public string SearchFilter
     {
         get => _searchFilter;
-        set => SetProperty(ref _searchFilter, value);
+        set
+        {
+            if (SetProperty(ref _searchFilter, value))
+            {
+                OnPropertyChanged(nameof(FilteredNodes));
+            }
+        }
     }
 
     public IEnumerable<NodeViewModel> FilteredNodes =>
@@ -170,6 +176,105 @@ public class MainWindowViewModel : ViewModelBase
             : Nodes.Where(n => n.Title.Contains(SearchFilter, StringComparison.OrdinalIgnoreCase) ||
                                n.Type.ToString().Contains(SearchFilter, StringComparison.OrdinalIgnoreCase) ||
                                n.Description.Contains(SearchFilter, StringComparison.OrdinalIgnoreCase));
+
+    private string _scriptSummaryText = string.Empty;
+    public string ScriptSummaryText
+    {
+        get => _scriptSummaryText;
+        private set => SetProperty(ref _scriptSummaryText, value);
+    }
+
+    public void RefreshScriptSummary()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("================================================================================");
+        sb.AppendLine($" ТЕКСТОВЫЙ СЦЕНАРИЙ ЗАПУСКА: \"{CurrentProfile.Name}\"");
+        sb.AppendLine($" Описание: {CurrentProfile.Description}");
+        sb.AppendLine($" Создан: {CurrentProfile.CreatedAt:yyyy-MM-dd HH:mm:ss} UTC");
+        sb.AppendLine($" Ограничение нагрузки: {(CurrentProfile.LoadSettings.EnableLoadThrottling ? $"Включено (CPU <= {CurrentProfile.LoadSettings.MaxCpuThresholdPercent}%, Concurrency <= {CurrentProfile.LoadSettings.MaxConcurrentProcesses})" : "Отключено")}");
+        sb.AppendLine("================================================================================");
+        sb.AppendLine();
+
+        if (Groups.Count > 0)
+        {
+            sb.AppendLine("📁 ГРУППЫ УЗЛОВ:");
+            foreach (var g in Groups)
+            {
+                sb.AppendLine($"  • Группа: [{g.Title}] (Режим: {g.ExecutionMode}, Включена: {g.IsEnabled}, Задержка: {g.GroupDelayMs} ms)");
+            }
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("📋 ПОРЯДОК И ПРАВИЛА ВЫПОЛНЕНИЯ УЗЛОВ:");
+        var orderedNodes = Nodes.OrderBy(n => n.Model.OrderIndex).ToList();
+        for (int i = 0; i < orderedNodes.Count; i++)
+        {
+            var node = orderedNodes[i];
+            string groupName = !string.IsNullOrEmpty(node.GroupId) && Groups.Any(g => g.Id == node.GroupId)
+                ? $" (в группе \"{Groups.First(g => g.Id == node.GroupId).Title}\")"
+                : string.Empty;
+
+            string typeIcon = node.Type switch
+            {
+                StartupNodeType.Process => "⚙ ПРОЦЕСС",
+                StartupNodeType.Delay => "⏱ ЗАДЕРЖКА",
+                StartupNodeType.Notification => "🔔 УВЕДОМЛЕНИЕ",
+                StartupNodeType.Condition => "🔀 УСЛОВИЕ",
+                StartupNodeType.Loop => "🔁 ЦИКЛ",
+                StartupNodeType.LoadGuard => "🛡 КОНТРОЛЬ НАГРУЗКИ",
+                StartupNodeType.Gate => "⚡ ЛОГИЧЕСКИЙ ШЛЮЗ",
+                StartupNodeType.UserPrompt => "💬 ЗАПРОС",
+                _ => "📦 УЗЕЛ"
+            };
+
+            sb.AppendLine($"[{node.Model.OrderIndex}] {typeIcon}: \"{node.Title}\"{groupName}");
+            sb.AppendLine($"    • Статус: {(node.IsEnabled ? "Активен" : "Отключен")} | Входной режим: {node.MultiInputBadge}");
+
+            switch (node.Type)
+            {
+                case StartupNodeType.Process:
+                    sb.AppendLine($"    • Команда: {node.Model.ExecutablePath} {node.Model.Arguments}");
+                    sb.AppendLine($"    • Режим окна: {node.Model.WindowMode}, Admin: {node.Model.RunAsAdmin}, Ждать: {node.Model.WaitForExit}");
+                    break;
+                case StartupNodeType.Delay:
+                    sb.AppendLine($"    • Пауза: {node.Model.DelayMilliseconds} мс");
+                    break;
+                case StartupNodeType.Notification:
+                    sb.AppendLine($"    • Центр событий: [{node.Model.NotificationTitle}] \"{node.Model.NotificationMessage}\" (Тип: {node.Model.NotificationSeverity})");
+                    break;
+                case StartupNodeType.Condition:
+                    sb.AppendLine($"    • Проверка: {node.Model.ConditionType} [Цель: {node.Model.ConditionTarget}, Значение: {node.Model.ConditionValue}] (Инвертировать NOT: {node.Model.InvertCondition})");
+                    break;
+                case StartupNodeType.Loop:
+                    sb.AppendLine($"    • Цикл: {node.Model.LoopType}, Макс. итераций: {node.Model.LoopMaxIterations}, Шаг: {node.Model.LoopDelayMs} мс, BreakOnSuccess: {node.Model.LoopBreakOnSuccess}");
+                    break;
+                case StartupNodeType.LoadGuard:
+                    sb.AppendLine($"    • Порог: CPU <= {node.Model.MaxCpuPercent}%, RAM >= {node.Model.MinRamMb} MB, Таймаут: {node.Model.CooldownWaitSeconds} сек");
+                    break;
+                case StartupNodeType.Gate:
+                    sb.AppendLine($"    • Логика шлюза: {node.Model.GateType} (AND/OR/XOR/NOT)");
+                    break;
+            }
+
+            var incoming = Connections.Where(c => c.Target.Node == node).ToList();
+            if (incoming.Count > 0)
+            {
+                var fromStrs = incoming.Select(c => $"{c.Source.Node.Title} [{c.Source.Title}]");
+                sb.AppendLine($"    ◀ Входящие связи: {string.Join(", ", fromStrs)}");
+            }
+
+            var outgoing = Connections.Where(c => c.Source.Node == node).ToList();
+            if (outgoing.Count > 0)
+            {
+                var toStrs = outgoing.Select(c => $"[{c.Source.Title}] -> {c.Target.Node.Title}");
+                sb.AppendLine($"    ▶ Исходящие связи: {string.Join(", ", toStrs)}");
+            }
+
+            sb.AppendLine();
+        }
+
+        ScriptSummaryText = sb.ToString();
+    }
 
     #region Commands
     public ICommand RunGraphCommand { get; }
@@ -275,6 +380,10 @@ public class MainWindowViewModel : ViewModelBase
             }
         });
 
+        Nodes.CollectionChanged += (s, e) => { OnPropertyChanged(nameof(FilteredNodes)); RefreshScriptSummary(); };
+        Connections.CollectionChanged += (s, e) => RefreshScriptSummary();
+        Groups.CollectionChanged += (s, e) => RefreshScriptSummary();
+
         // Registry status
         _isWindowsStartupEnabled = _registryService.IsAppStartupEnabled();
 
@@ -361,6 +470,7 @@ public class MainWindowViewModel : ViewModelBase
 
         SelectedNode = Nodes.FirstOrDefault();
         StatusMessage = $"Загружен профиль \"{profile.Name}\" ({Nodes.Count} узлов)";
+        RefreshScriptSummary();
     }
 
     public void SyncToProfile()

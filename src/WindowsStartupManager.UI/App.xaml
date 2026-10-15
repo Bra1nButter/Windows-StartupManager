@@ -17,6 +17,7 @@
             <converters:BoolToVisibilityConverter x:Key="BoolToVis" />
             <converters:BoolToVisibilityConverter x:Key="InvertBoolToVis" Invert="True" />
             <converters:NullToVisibilityConverter x:Key="NullToVis" />
+            <converters:NodeTypeToVisibilityConverter x:Key="NodeTypeToVis" />
 
             <!-- Global Dark Colors -->
             <SolidColorBrush x:Key="BackgroundBrush" Color="#0F1117" />

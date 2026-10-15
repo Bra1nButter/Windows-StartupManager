@@ -35,35 +35,18 @@ public class WindowsActionCenterNotificationService : INotificationService
         {
             try
             {
-                // Escape strings for PowerShell script
-                string safeTitle = title.Replace("\"", "`\"").Replace("'", "''");
-                string safeMessage = message.Replace("\"", "`\"").Replace("'", "''");
+                // XML escape text to prevent malformed XML payload
+                string xmlTitle = System.Security.SecurityElement.Escape(title) ?? string.Empty;
+                string xmlMessage = System.Security.SecurityElement.Escape(message) ?? string.Empty;
 
-                // Windows PowerShell script to display native Action Center toast
-                string psScript = $$"""
-                [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-                [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-                $template = @"
-                <toast duration="short">
-                    <visual>
-                        <binding template="ToastGeneric">
-                            <text>{{safeTitle}}</text>
-                            <text>{{safeMessage}}</text>
-                        </binding>
-                    </visual>
-                    {{(silent ? "<audio silent=\"true\" />" : "")}}
-                </toast>
-                "@
-                $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-                $xml.LoadXml($template)
-                $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-                [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("WindowsStartupManager").Show($toast)
-                """;
+                string psScript = BuildPowerShellScript(xmlTitle, xmlMessage, silent);
+                byte[] scriptBytes = System.Text.Encoding.Unicode.GetBytes(psScript);
+                string encoded = Convert.ToBase64String(scriptBytes);
 
                 var startInfo = new ProcessStartInfo
                 {
                     FileName = "powershell.exe",
-                    Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{psScript.Replace("\r\n", " ").Replace("\n", " ")}\"",
+                    Arguments = $"-NoProfile -ExecutionPolicy Bypass -EncodedCommand {encoded}",
                     CreateNoWindow = true,
                     UseShellExecute = false,
                     WindowStyle = ProcessWindowStyle.Hidden
@@ -77,7 +60,7 @@ public class WindowsActionCenterNotificationService : INotificationService
                     {
                         proc.Kill();
                     }
-                    return true;
+                    return proc.ExitCode == 0;
                 }
                 return false;
             }
@@ -87,5 +70,27 @@ public class WindowsActionCenterNotificationService : INotificationService
                 return false;
             }
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static string BuildPowerShellScript(string xmlTitle, string xmlMessage, bool silent)
+    {
+        string audioTag = silent ? @"<audio silent=""true"" />" : string.Empty;
+        return $@"[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$template = @'
+<toast duration=""short"">
+    <visual>
+        <binding template=""ToastGeneric"">
+            <text>{xmlTitle}</text>
+            <text>{xmlMessage}</text>
+        </binding>
+    </visual>
+    {audioTag}
+</toast>
+'@
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml($template)
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier(""WindowsStartupManager"").Show($toast)";
     }
 }
