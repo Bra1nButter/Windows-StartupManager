@@ -319,4 +319,187 @@ public class EngineTests
             if (File.Exists(tempFile)) File.Delete(tempFile);
         }
     }
+
+    [Fact]
+    public async Task EmptyProfile_ExecutesWithoutError()
+    {
+        var proc = new MockProcessRunner();
+        var notify = new MockNotificationService();
+        var load = new MockSystemLoadMonitor();
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var profile = new StartupProfile { Name = "Empty Profile" };
+        await engine.ExecuteProfileAsync(profile);
+
+        Assert.False(engine.IsRunning);
+    }
+
+    [Fact]
+    public async Task DisconnectedNodes_AllExecuteAsRoots()
+    {
+        var proc = new MockProcessRunner();
+        var notify = new MockNotificationService();
+        var load = new MockSystemLoadMonitor();
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var profile = new StartupProfile { Name = "Disconnected Profile" };
+        var n1 = new StartupNode { Id = "d1", Title = "Disc 1", Type = StartupNodeType.Delay, DelayMilliseconds = 10 };
+        var n2 = new StartupNode { Id = "d2", Title = "Disc 2", Type = StartupNodeType.Delay, DelayMilliseconds = 10 };
+        var n3 = new StartupNode { Id = "d3", Title = "Disc 3", Type = StartupNodeType.Delay, DelayMilliseconds = 10 };
+
+        profile.Nodes.AddRange([n1, n2, n3]);
+        // No connections
+
+        await engine.ExecuteProfileAsync(profile);
+
+        Assert.Equal(NodeExecutionState.Succeeded, n1.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, n2.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, n3.ExecutionState);
+    }
+
+    [Fact]
+    public async Task MultiInput_ThreeBranchesWaitAll_OnlyRunsAfterAllThree()
+    {
+        var proc = new MockProcessRunner();
+        var notify = new MockNotificationService();
+        var load = new MockSystemLoadMonitor();
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var profile = new StartupProfile { Name = "Triple AND Test" };
+
+        var b1 = new StartupNode { Id = "b1", Title = "B1", Type = StartupNodeType.Delay, DelayMilliseconds = 10 };
+        var b2 = new StartupNode { Id = "b2", Title = "B2", Type = StartupNodeType.Delay, DelayMilliseconds = 30 };
+        var b3 = new StartupNode { Id = "b3", Title = "B3", Type = StartupNodeType.Delay, DelayMilliseconds = 50 };
+
+        var join = new StartupNode 
+        { 
+            Id = "tripleJoin", 
+            Title = "Triple Join", 
+            Type = StartupNodeType.Process, 
+            ExecutablePath = "triple.exe",
+            MultiInputMode = MultiInputMode.WaitAll 
+        };
+
+        profile.Nodes.AddRange([b1, b2, b3, join]);
+        profile.Connections.Add(new NodeConnection(b1.Id, join.Id));
+        profile.Connections.Add(new NodeConnection(b2.Id, join.Id));
+        profile.Connections.Add(new NodeConnection(b3.Id, join.Id));
+
+        await engine.ExecuteProfileAsync(profile);
+
+        Assert.Equal(NodeExecutionState.Succeeded, b1.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, b2.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, b3.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, join.ExecutionState);
+        Assert.Single(proc.ExecutedCommands);
+        Assert.Equal("triple.exe", proc.ExecutedCommands[0]);
+    }
+
+    [Fact]
+    public async Task FailGraphOnError_False_ContinuesOtherNodes()
+    {
+        var proc = new MockProcessRunner { ReturnExitCode = 1 }; // error code
+        var notify = new MockNotificationService();
+        var load = new MockSystemLoadMonitor();
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var profile = new StartupProfile { Name = "Soft Error Test" };
+
+        var failingNode = new StartupNode 
+        { 
+            Id = "fail", 
+            Title = "Failing", 
+            Type = StartupNodeType.Process, 
+            ExecutablePath = "bad.exe",
+            WaitForExit = true,
+            ExpectedExitCode = 0,
+            FailGraphOnError = false 
+        };
+
+        var otherNode = new StartupNode 
+        { 
+            Id = "other", 
+            Title = "Other", 
+            Type = StartupNodeType.Delay, 
+            DelayMilliseconds = 10 
+        };
+
+        profile.Nodes.AddRange([failingNode, otherNode]);
+
+        await engine.ExecuteProfileAsync(profile);
+
+        Assert.Equal(NodeExecutionState.Failed, failingNode.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, otherNode.ExecutionState);
+    }
+
+    [Fact]
+    public async Task InvertCondition_InvertsBranchEvaluation()
+    {
+        var proc = new MockProcessRunner();
+        var notify = new MockNotificationService();
+        var load = new MockSystemLoadMonitor();
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var profile = new StartupProfile { Name = "Inverted Condition Test" };
+
+        var cond = new StartupNode
+        {
+            Id = "c1",
+            Title = "Check Path Not Exists",
+            Type = StartupNodeType.Condition,
+            ConditionType = ConditionType.PathExists,
+            ConditionTarget = "C:\\definitely_non_existent_folder_xyz_12345",
+            InvertCondition = true // false inverted -> true
+        };
+
+        var onTrue = new StartupNode { Id = "onTrue", Title = "OnTrue", Type = StartupNodeType.Process, ExecutablePath = "true.exe" };
+        var onFalse = new StartupNode { Id = "onFalse", Title = "OnFalse", Type = StartupNodeType.Process, ExecutablePath = "false.exe" };
+
+        profile.Nodes.AddRange([cond, onTrue, onFalse]);
+        profile.Connections.Add(new NodeConnection(cond.Id, onTrue.Id, "True", "Input"));
+        profile.Connections.Add(new NodeConnection(cond.Id, onFalse.Id, "False", "Input"));
+
+        await engine.ExecuteProfileAsync(profile);
+
+        Assert.Equal(NodeExecutionState.Succeeded, cond.ExecutionState);
+        Assert.Equal(NodeExecutionState.Succeeded, onTrue.ExecutionState);
+        Assert.Equal(NodeExecutionState.Skipped, onFalse.ExecutionState);
+    }
+
+    [Fact]
+    public async Task LoadGuard_WhenHeavy_TimesOutAndProceedsGracefully()
+    {
+        var proc = new MockProcessRunner();
+        var notify = new MockNotificationService();
+        // High CPU simulated
+        var load = new MockSystemLoadMonitor { SimulatedCpu = 99.0, SimulatedRamMb = 8192 };
+        var engine = new StartupExecutionEngine(proc, notify, load);
+
+        var profile = new StartupProfile { Name = "Guard Cooldown Timeout Test" };
+        var guard = new StartupNode
+        {
+            Id = "guard",
+            Title = "Load Guard",
+            Type = StartupNodeType.LoadGuard,
+            MaxCpuPercent = 50.0,
+            MinRamMb = 1024,
+            CooldownWaitSeconds = 1 // 1 sec timeout
+        };
+
+        profile.Nodes.Add(guard);
+
+        await engine.ExecuteProfileAsync(profile);
+
+        // Guard should gracefully complete with success after timeout rather than aborting startup
+        Assert.Equal(NodeExecutionState.Succeeded, guard.ExecutionState);
+    }
+
+    [Fact]
+    public void StartupRegistryService_GetExistingStartupItems_DoesNotThrow()
+    {
+        var registryService = new WindowsStartupRegistryService();
+        var items = registryService.GetExistingStartupItems();
+        Assert.NotNull(items);
+        // Under Windows, there is almost always at least 0 or more items in HKCU/HKLM/Startup
+    }
 }
