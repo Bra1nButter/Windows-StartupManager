@@ -55,12 +55,20 @@
 dotnet build
 ```
 
-### Запуск тестов (15 модульных тестов)
+### Запуск тестов (28 модульных тестов)
 ```powershell
 dotnet test
 ```
 
 ### Запуск приложения
+
+#### Вариант 1: Через терминал VS Code (PowerShell / Bash)
 ```powershell
 dotnet run --project src/WindowsStartupManager.UI
 ```
+
+#### Вариант 2: Через VS Code (F5 / Run & Debug)
+В репозитории настроены конфигурации `.vscode/launch.json` и `.vscode/tasks.json`:
+1. Нажмите клавишу **F5** (или перейдите во вкладку `Выполнить и отладка` / `Run and Debug` -> `Launch Windows Startup Manager`).
+2. Либо запустите задачу: `Ctrl+Shift+P` -> `Tasks: Run Task` -> `run`.
+
