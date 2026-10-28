@@ -38,6 +38,11 @@ public class StartupNode
     public MultiInputMode MultiInputMode { get; set; } = MultiInputMode.WaitAll;
 
     /// <summary>
+    /// Number of input pins configured on this node.
+    /// </summary>
+    public int InputPortCount { get; set; } = 1;
+
+    /// <summary>
     /// Linear order index for table/list sequence view.
     /// </summary>
     public int OrderIndex { get; set; } = 0;
@@ -114,6 +119,13 @@ public class StartupNode
 
     public StartupNode Clone()
     {
-        return (StartupNode)MemberwiseClone();
+        var copy = (StartupNode)MemberwiseClone();
+        copy.Id = Guid.NewGuid().ToString("N");
+        copy.ExecutionState = NodeExecutionState.Idle;
+        copy.LastError = null;
+        copy.ExecutionDurationMs = 0;
+        copy.CurrentIteration = 0;
+        copy.LastOutput = null;
+        return copy;
     }
 }

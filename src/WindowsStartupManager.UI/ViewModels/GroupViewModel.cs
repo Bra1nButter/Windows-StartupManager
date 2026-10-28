@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Input;
 using WindowsStartupManager.Core.Models;
@@ -9,8 +10,20 @@ public class GroupViewModel : ViewModelBase
     private Point _location;
     private Size _size;
     private bool _isSelected;
+    private double _expandedHeight = 300;
+    private string _collapsedSummaryText = "Пустая папка";
 
     public NodeGroup Model { get; }
+
+    public ObservableCollection<NodeViewModel> MemberNodes { get; } = [];
+
+    public event EventHandler<Vector>? GroupMoved;
+    public event EventHandler? CollapseStateChanged;
+    public event EventHandler? GroupSelected;
+    public event EventHandler? ConfigurationChanged;
+    public event EventHandler? AddNodeRequested;
+    public event EventHandler? FitBoundsRequested;
+    public event EventHandler? RunGroupRequested;
 
     public string Id => Model.Id;
 
@@ -23,6 +36,7 @@ public class GroupViewModel : ViewModelBase
             {
                 Model.Title = value;
                 OnPropertyChanged();
+                ConfigurationChanged?.Invoke(this, EventArgs.Empty);
             }
         }
     }
@@ -36,6 +50,7 @@ public class GroupViewModel : ViewModelBase
             {
                 Model.Description = value;
                 OnPropertyChanged();
+                ConfigurationChanged?.Invoke(this, EventArgs.Empty);
             }
         }
     }
@@ -49,11 +64,24 @@ public class GroupViewModel : ViewModelBase
             {
                 Model.IsEnabled = value;
                 OnPropertyChanged();
+                ConfigurationChanged?.Invoke(this, EventArgs.Empty);
             }
         }
     }
 
-    private double _expandedHeight = 280;
+    public bool Throttled
+    {
+        get => Model.Throttled;
+        set
+        {
+            if (Model.Throttled != value)
+            {
+                Model.Throttled = value;
+                OnPropertyChanged();
+                ConfigurationChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
 
     public bool IsCollapsed
     {
@@ -65,20 +93,21 @@ public class GroupViewModel : ViewModelBase
                 Model.IsCollapsed = value;
                 if (value)
                 {
-                    _expandedHeight = Size.Height > 50 ? Size.Height : 280;
-                    Size = new Size(Size.Width, 38);
+                    _expandedHeight = Size.Height > 85 ? Size.Height : 300;
+                    Size = new Size(Size.Width, 74);
                 }
                 else
                 {
-                    Size = new Size(Size.Width, _expandedHeight > 50 ? _expandedHeight : 280);
+                    Size = new Size(Size.Width, _expandedHeight > 85 ? _expandedHeight : 300);
                 }
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CollapseIcon));
+                CollapseStateChanged?.Invoke(this, EventArgs.Empty);
             }
         }
     }
 
-    public string CollapseIcon => IsCollapsed ? "+" : "-";
+    public string CollapseIcon => IsCollapsed ? "➕" : "➖";
 
     public GroupExecutionMode ExecutionMode
     {
@@ -89,9 +118,13 @@ public class GroupViewModel : ViewModelBase
             {
                 Model.ExecutionMode = value;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(ModeBadgeText));
+                ConfigurationChanged?.Invoke(this, EventArgs.Empty);
             }
         }
     }
+
+    public string ModeBadgeText => ExecutionMode == GroupExecutionMode.Sequential ? "Последовательно" : "Параллельно";
 
     public string ColorHex
     {
@@ -102,6 +135,7 @@ public class GroupViewModel : ViewModelBase
             {
                 Model.ColorHex = value;
                 OnPropertyChanged();
+                ConfigurationChanged?.Invoke(this, EventArgs.Empty);
             }
         }
     }
@@ -113,8 +147,9 @@ public class GroupViewModel : ViewModelBase
         {
             if (Model.GroupDelayMs != value)
             {
-                Model.GroupDelayMs = value;
+                Model.GroupDelayMs = Math.Max(0, value);
                 OnPropertyChanged();
+                ConfigurationChanged?.Invoke(this, EventArgs.Empty);
             }
         }
     }
@@ -124,10 +159,16 @@ public class GroupViewModel : ViewModelBase
         get => _location;
         set
         {
+            var old = _location;
             if (SetProperty(ref _location, value))
             {
                 Model.X = value.X;
                 Model.Y = value.Y;
+                var delta = value - old;
+                if (Math.Abs(delta.X) > 0.01 || Math.Abs(delta.Y) > 0.01)
+                {
+                    GroupMoved?.Invoke(this, delta);
+                }
             }
         }
     }
@@ -148,16 +189,68 @@ public class GroupViewModel : ViewModelBase
     public bool IsSelected
     {
         get => _isSelected;
-        set => SetProperty(ref _isSelected, value);
+        set
+        {
+            if (SetProperty(ref _isSelected, value) && value)
+            {
+                GroupSelected?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    public string MemberCountText => $"{MemberNodes.Count} узл.";
+
+    public string CollapsedSummaryText
+    {
+        get => _collapsedSummaryText;
+        private set => SetProperty(ref _collapsedSummaryText, value);
+    }
+
+    public void UpdateMembers(IEnumerable<NodeViewModel> nodes)
+    {
+        MemberNodes.Clear();
+        foreach (var n in nodes)
+        {
+            MemberNodes.Add(n);
+        }
+        OnPropertyChanged(nameof(MemberCountText));
+        CollapsedSummaryText = MemberNodes.Count == 0
+            ? "Папка пуста (перетащите сюда узлы или нажмите '+ Узел')"
+            : "Свернуто: " + string.Join(" → ", MemberNodes.OrderBy(n => n.OrderIndex).Select(n => n.Title));
+    }
+
+    public bool ContainsPoint(Point pt)
+    {
+        double h = IsCollapsed ? _expandedHeight : Size.Height;
+        return pt.X >= Location.X && pt.X <= Location.X + Size.Width &&
+               pt.Y >= Location.Y && pt.Y <= Location.Y + h;
     }
 
     public ICommand ToggleCollapseCommand { get; }
+    public ICommand SelectGroupCommand { get; }
+    public ICommand AddNodeToGroupCommand { get; }
+    public ICommand FitGroupBoundsCommand { get; }
+    public ICommand RunGroupNodesCommand { get; }
+    public ICommand SetColorPresetCommand { get; }
 
     public GroupViewModel(NodeGroup model)
     {
         Model = model;
         _location = new Point(model.X, model.Y);
-        _size = new Size(model.Width, model.Height);
+        _size = new Size(Math.Max(320, model.Width), Math.Max(74, model.Height));
+        _expandedHeight = model.Height > 85 ? model.Height : 300;
+
         ToggleCollapseCommand = new RelayCommand(() => IsCollapsed = !IsCollapsed);
+        SelectGroupCommand = new RelayCommand(() => IsSelected = true);
+        AddNodeToGroupCommand = new RelayCommand(() => AddNodeRequested?.Invoke(this, EventArgs.Empty));
+        FitGroupBoundsCommand = new RelayCommand(() => FitBoundsRequested?.Invoke(this, EventArgs.Empty));
+        RunGroupNodesCommand = new RelayCommand(() => RunGroupRequested?.Invoke(this, EventArgs.Empty));
+        SetColorPresetCommand = new RelayCommand(p =>
+        {
+            if (p is string hex && !string.IsNullOrWhiteSpace(hex))
+            {
+                ColorHex = hex;
+            }
+        });
     }
 }

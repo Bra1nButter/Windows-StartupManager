@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO;
 using System.Net.NetworkInformation;
 using WindowsStartupManager.Core.Models;
 using WindowsStartupManager.Core.Services;
@@ -11,11 +12,14 @@ public interface IStartupExecutionEngine
     bool IsRunning { get; }
     bool IsPaused { get; }
 
+    Func<StartupNode, CancellationToken, Task<bool>>? UserPromptHandler { get; set; }
+
     event EventHandler<ExecutionLogEntry>? LogEmitted;
     event EventHandler<(string NodeId, NodeExecutionState State, string? Error)>? NodeStateChanged;
     event EventHandler<double>? OverallProgressChanged;
 
     Task ExecuteProfileAsync(StartupProfile profile, CancellationToken cancellationToken = default);
+    Task<NodeExecutionResult> ExecuteNodeIsolatedAsync(StartupNode node, StartupProfile profile, CancellationToken cancellationToken = default);
     void Pause();
     void Resume();
     void Stop();
@@ -27,13 +31,14 @@ public class StartupExecutionEngine : IStartupExecutionEngine
     private readonly INotificationService _notificationService;
     private readonly ISystemLoadMonitor _loadMonitor;
 
-    private readonly SemaphoreSlim _concurrencySemaphore = new(2, 2);
     private readonly ManualResetEventSlim _pauseEvent = new(true);
     private CancellationTokenSource? _activeCts;
     private readonly object _stateLock = new();
 
     public bool IsRunning { get; private set; }
     public bool IsPaused => !_pauseEvent.IsSet;
+
+    public Func<StartupNode, CancellationToken, Task<bool>>? UserPromptHandler { get; set; }
 
     public event EventHandler<ExecutionLogEntry>? LogEmitted;
     public event EventHandler<(string NodeId, NodeExecutionState State, string? Error)>? NodeStateChanged;
@@ -74,6 +79,53 @@ public class StartupExecutionEngine : IStartupExecutionEngine
         }
     }
 
+    public async Task<NodeExecutionResult> ExecuteNodeIsolatedAsync(StartupNode node, StartupProfile profile, CancellationToken cancellationToken = default)
+    {
+        var sw = Stopwatch.StartNew();
+        using var semaphore = new SemaphoreSlim(Math.Max(1, profile.LoadSettings.MaxConcurrentProcesses));
+        var nodesById = profile.Nodes.ToDictionary(n => n.Id);
+        var groupsById = profile.Groups.ToDictionary(g => g.Id);
+        var receivedSignals = new ConcurrentDictionary<string, ConcurrentDictionary<string, string>>();
+        var executedNodes = new ConcurrentHashSet<string>();
+        var skippedNodes = new ConcurrentHashSet<string>();
+
+        node.ExecutionState = NodeExecutionState.Running;
+        node.LastError = null;
+        NotifyState(node.Id, NodeExecutionState.Running);
+        EmitLog(LogLevel.Info, $"Тестовый запуск узла: \"{node.Title}\" ({node.Type})", node.Id, node.Title);
+
+        NodeExecutionResult result;
+        try
+        {
+            result = await ExecuteSingleNodeAsync(
+                node,
+                profile,
+                nodesById,
+                groupsById,
+                receivedSignals,
+                executedNodes,
+                skippedNodes,
+                semaphore,
+                _ => Task.CompletedTask,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            result = NodeExecutionResult.Failure(node.Id, ex.Message);
+        }
+        finally
+        {
+            sw.Stop();
+            node.ExecutionDurationMs = sw.ElapsedMilliseconds;
+        }
+
+        node.ExecutionState = result.State;
+        node.LastError = result.IsSuccess ? null : result.Message;
+        NotifyState(node.Id, result.State, node.LastError);
+        EmitLog(result.IsSuccess ? LogLevel.Info : LogLevel.Error, $"Тест узла \"{node.Title}\" завершен за {sw.ElapsedMilliseconds} ms: {result.Message}", node.Id, node.Title);
+        return result;
+    }
+
     public async Task ExecuteProfileAsync(StartupProfile profile, CancellationToken cancellationToken = default)
     {
         lock (_stateLock)
@@ -89,8 +141,10 @@ public class StartupExecutionEngine : IStartupExecutionEngine
 
         var token = _activeCts.Token;
         var sw = Stopwatch.StartNew();
+        int maxConcurrency = Math.Max(1, profile.LoadSettings.MaxConcurrentProcesses);
+        using var concurrencySemaphore = new SemaphoreSlim(maxConcurrency, maxConcurrency);
 
-        EmitLog(LogLevel.Info, $"=== Старт выполнения профиля: \"{profile.Name}\" ({profile.Nodes.Count} нод) ===");
+        EmitLog(LogLevel.Info, $"=== Старт выполнения профиля: \"{profile.Name}\" ({profile.Nodes.Count} нод, лимит потоков: {maxConcurrency}) ===");
 
         // Reset runtime states
         foreach (var node in profile.Nodes)
@@ -105,16 +159,14 @@ public class StartupExecutionEngine : IStartupExecutionEngine
 
         try
         {
-            // Build dependency mapping
             var nodesById = profile.Nodes.ToDictionary(n => n.Id);
             var groupsById = profile.Groups.ToDictionary(g => g.Id);
 
-            // Incoming signals received for each node: NodeId -> ConcurrentDictionary<ConnectionId, OutputPortActivated>
+            // NodeId -> ConcurrentDictionary<ConnectionId, OutputPortActivated>
             var receivedSignals = new ConcurrentDictionary<string, ConcurrentDictionary<string, string>>();
             var skippedNodes = new ConcurrentHashSet<string>();
             var executedNodes = new ConcurrentHashSet<string>();
             var executedGroupDelays = new ConcurrentHashSet<string>();
-            var nodeTasks = new ConcurrentDictionary<string, Task>();
 
             int totalNodesCount = profile.Nodes.Count;
             int completedCount = 0;
@@ -126,16 +178,14 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                 OverallProgressChanged?.Invoke(this, Math.Min(100.0, pct));
             }
 
-            // Identify root nodes (nodes with 0 incoming connections)
             var rootNodes = profile.GetRootNodes().ToList();
             if (rootNodes.Count == 0 && profile.Nodes.Count > 0)
             {
-                EmitLog(LogLevel.Warning, "В графе не найдено начальных нод без входящих связей! Запуск всех не связанных нод.");
+                EmitLog(LogLevel.Warning, "В графе не найдено начальных нод без входящих связей! Запуск с первой ноды профиля.");
                 rootNodes = [profile.Nodes[0]];
             }
 
             var activeTasks = new List<Task>();
-
             foreach (var root in rootNodes)
             {
                 activeTasks.Add(RunNodeChainAsync(root));
@@ -145,20 +195,25 @@ public class StartupExecutionEngine : IStartupExecutionEngine
             {
                 token.ThrowIfCancellationRequested();
 
-                // Wait if paused
-                _pauseEvent.Wait(token);
+                // Wait if paused without starving caller
+                if (!_pauseEvent.IsSet)
+                {
+                    await Task.Run(() => _pauseEvent.Wait(token), token).ConfigureAwait(false);
+                }
 
                 // Check parent group state
                 if (!string.IsNullOrEmpty(node.GroupId) && groupsById.TryGetValue(node.GroupId, out var group))
                 {
                     if (!group.IsEnabled)
                     {
-                        EmitLog(LogLevel.Info, $"Нода [{node.Title}] пропущена: группа \"{group.Title}\" отключена.", node.Id, node.Title);
-                        node.ExecutionState = NodeExecutionState.Skipped;
-                        NotifyState(node.Id, NodeExecutionState.Skipped);
-                        skippedNodes.Add(node.Id);
-                        ReportProgress();
-                        await PropagateSkippedBranchAsync(node).ConfigureAwait(false);
+                        if (skippedNodes.Add(node.Id))
+                        {
+                            EmitLog(LogLevel.Info, $"Нода [{node.Title}] пропущена: группа \"{group.Title}\" отключена.", node.Id, node.Title);
+                            node.ExecutionState = NodeExecutionState.Skipped;
+                            NotifyState(node.Id, NodeExecutionState.Skipped);
+                            ReportProgress();
+                            await PropagateSkippedBranchAsync(node).ConfigureAwait(false);
+                        }
                         return;
                     }
 
@@ -171,12 +226,14 @@ public class StartupExecutionEngine : IStartupExecutionEngine
 
                 if (!node.IsEnabled)
                 {
-                    EmitLog(LogLevel.Info, $"Нода [{node.Title}] пропущена: отключена пользователем.", node.Id, node.Title);
-                    node.ExecutionState = NodeExecutionState.Skipped;
-                    NotifyState(node.Id, NodeExecutionState.Skipped);
-                    skippedNodes.Add(node.Id);
-                    ReportProgress();
-                    await PropagateSkippedBranchAsync(node).ConfigureAwait(false);
+                    if (skippedNodes.Add(node.Id))
+                    {
+                        EmitLog(LogLevel.Info, $"Нода [{node.Title}] пропущена: отключена пользователем.", node.Id, node.Title);
+                        node.ExecutionState = NodeExecutionState.Skipped;
+                        NotifyState(node.Id, NodeExecutionState.Skipped);
+                        ReportProgress();
+                        await PropagateSkippedBranchAsync(node).ConfigureAwait(false);
+                    }
                     return;
                 }
 
@@ -186,15 +243,51 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                 {
                     var signals = receivedSignals.GetOrAdd(node.Id, _ => new ConcurrentDictionary<string, string>());
 
-                    if (node.MultiInputMode == MultiInputMode.WaitAll)
+                    if (node.Type == StartupNodeType.Gate)
                     {
-                        // Check if all active incoming connections have fired
+                        // Gate evaluates once all incoming connections have reported a signal (active, Inactive, or Skipped)
+                        if (node.MultiInputMode == MultiInputMode.WaitAll && !incomingConnections.All(c => signals.ContainsKey(c.Id)))
+                        {
+                            node.ExecutionState = NodeExecutionState.WaitingDependencies;
+                            NotifyState(node.Id, NodeExecutionState.WaitingDependencies);
+                            return;
+                        }
+                    }
+                    else if (node.MultiInputMode == MultiInputMode.WaitAll)
+                    {
+                        // If any incoming connection is already marked Skipped/Inactive, WaitAll can never be satisfied
+                        if (incomingConnections.Any(c => signals.TryGetValue(c.Id, out var s) && (s == "Skipped" || s == "Inactive")))
+                        {
+                            await SkipUnreachableBranchAsync(node).ConfigureAwait(false);
+                            return;
+                        }
+
                         bool allSatisfied = incomingConnections.All(c => signals.ContainsKey(c.Id));
                         if (!allSatisfied)
                         {
-                            // Not all inputs arrived yet; wait for other predecessor branches
                             node.ExecutionState = NodeExecutionState.WaitingDependencies;
                             NotifyState(node.Id, NodeExecutionState.WaitingDependencies);
+                            return;
+                        }
+                    }
+                    else if (node.MultiInputMode == MultiInputMode.WaitAny)
+                    {
+                        // For WaitAny: check if we have at least one valid active signal
+                        bool hasActiveSignal = incomingConnections.Any(c =>
+                            signals.TryGetValue(c.Id, out var s) && s != "Skipped" && s != "Inactive");
+
+                        if (!hasActiveSignal)
+                        {
+                            // If all incoming connections have resolved to Skipped/Inactive, skip this node
+                            if (incomingConnections.All(c => signals.ContainsKey(c.Id)))
+                            {
+                                await SkipUnreachableBranchAsync(node).ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                node.ExecutionState = NodeExecutionState.WaitingDependencies;
+                                NotifyState(node.Id, NodeExecutionState.WaitingDependencies);
+                            }
                             return;
                         }
                     }
@@ -216,14 +309,15 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                     EmitLog(LogLevel.Info, $"Запуск ноды: \"{node.Title}\" ({node.Type})", node.Id, node.Title);
 
                     result = await ExecuteSingleNodeAsync(
-                        node, 
-                        profile, 
-                        nodesById, 
-                        groupsById, 
-                        receivedSignals, 
-                        executedNodes, 
-                        skippedNodes, 
-                        RunNodeChainAsync, 
+                        node,
+                        profile,
+                        nodesById,
+                        groupsById,
+                        receivedSignals,
+                        executedNodes,
+                        skippedNodes,
+                        concurrencySemaphore,
+                        RunNodeChainAsync,
                         token).ConfigureAwait(false);
                 }
                 catch (Exception ex)
@@ -237,7 +331,7 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                 }
 
                 node.ExecutionState = result.State;
-                node.LastError = result.Message;
+                node.LastError = result.IsSuccess ? null : result.Message;
                 NotifyState(node.Id, result.State, result.Message);
                 ReportProgress();
 
@@ -259,12 +353,20 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                 var downstreamTasks = new List<Task>();
 
                 // If node is part of a Sequential group, trigger the next node in that group
-                if (!string.IsNullOrEmpty(node.GroupId) && groupsById.TryGetValue(node.GroupId, out var parentGroup) && parentGroup.ExecutionMode == GroupExecutionMode.Sequential)
+                if (!string.IsNullOrEmpty(node.GroupId) &&
+                    groupsById.TryGetValue(node.GroupId, out var parentGroup) &&
+                    parentGroup.ExecutionMode == GroupExecutionMode.Sequential)
                 {
-                    var nextInGroup = profile.Nodes
-                        .Where(n => n.GroupId == parentGroup.Id && n.OrderIndex > node.OrderIndex)
+                    var orderedGroupNodes = profile.Nodes
+                        .Where(n => n.GroupId == parentGroup.Id)
                         .OrderBy(n => n.OrderIndex)
-                        .FirstOrDefault();
+                        .ThenBy(n => n.Id, StringComparer.Ordinal)
+                        .ToList();
+
+                    int currentIdx = orderedGroupNodes.FindIndex(n => n.Id == node.Id);
+                    var nextInGroup = (currentIdx >= 0 && currentIdx + 1 < orderedGroupNodes.Count)
+                        ? orderedGroupNodes[currentIdx + 1]
+                        : null;
 
                     if (nextInGroup != null && !executedNodes.Contains(nextInGroup.Id) && !skippedNodes.Contains(nextInGroup.Id))
                     {
@@ -274,7 +376,11 @@ public class StartupExecutionEngine : IStartupExecutionEngine
 
                 foreach (var conn in outgoing)
                 {
-                    // Check if connection matches the activated output port
+                    if (!nodesById.TryGetValue(conn.TargetNodeId, out var targetNode))
+                    {
+                        continue;
+                    }
+
                     bool matchesPort = false;
                     if (node.Type == StartupNodeType.Condition)
                     {
@@ -284,7 +390,7 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                     {
                         if (string.Equals(conn.SourcePort, "LoopBody", StringComparison.OrdinalIgnoreCase))
                         {
-                            // LoopBody was already executed during loop iterations; do not treat as an unreached branch!
+                            // LoopBody was already executed during loop iterations
                             continue;
                         }
 
@@ -298,7 +404,6 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                     }
                     else
                     {
-                        // Standard node: matches "Output", "Success", or matching custom port
                         if (result.IsSuccess && (conn.SourcePort == "Output" || conn.SourcePort == "Success"))
                         {
                             matchesPort = true;
@@ -309,28 +414,32 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                         }
                     }
 
+                    var targetSignals = receivedSignals.GetOrAdd(targetNode.Id, _ => new ConcurrentDictionary<string, string>());
+
                     if (matchesPort)
                     {
-                        var targetNode = nodesById[conn.TargetNodeId];
-                        var targetSignals = receivedSignals.GetOrAdd(targetNode.Id, _ => new ConcurrentDictionary<string, string>());
                         targetSignals[conn.Id] = conn.SourcePort;
-
                         downstreamTasks.Add(RunNodeChainAsync(targetNode));
                     }
                     else
                     {
-                        // Unmatched branch from condition or gate
-                        var targetNode = nodesById[conn.TargetNodeId];
+                        targetSignals[conn.Id] = "Inactive";
                         if (targetNode.Type == StartupNodeType.Gate)
                         {
-                            var targetSignals = receivedSignals.GetOrAdd(targetNode.Id, _ => new ConcurrentDictionary<string, string>());
-                            targetSignals[conn.Id] = "Inactive";
                             downstreamTasks.Add(RunNodeChainAsync(targetNode));
                         }
                         else if (targetNode.MultiInputMode == MultiInputMode.WaitAll)
                         {
-                            // If target requires ALL inputs, but one branch was not taken, skip target!
                             downstreamTasks.Add(SkipUnreachableBranchAsync(targetNode));
+                        }
+                        else
+                        {
+                            // WaitAny: check if all inputs are now Inactive/Skipped
+                            var targetIncoming = profile.GetIncomingConnections(targetNode.Id).ToList();
+                            if (targetIncoming.All(c => targetSignals.TryGetValue(c.Id, out var s) && (s == "Inactive" || s == "Skipped")))
+                            {
+                                downstreamTasks.Add(SkipUnreachableBranchAsync(targetNode));
+                            }
                         }
                     }
                 }
@@ -346,15 +455,24 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                 {
                     if (nodesById.TryGetValue(conn.TargetNodeId, out var target))
                     {
+                        var targetSignals = receivedSignals.GetOrAdd(target.Id, _ => new ConcurrentDictionary<string, string>());
+                        targetSignals[conn.Id] = "Skipped";
+
                         if (target.Type == StartupNodeType.Gate)
                         {
-                            var targetSignals = receivedSignals.GetOrAdd(target.Id, _ => new ConcurrentDictionary<string, string>());
-                            targetSignals[conn.Id] = "Skipped";
                             tasks.Add(RunNodeChainAsync(target));
+                        }
+                        else if (target.MultiInputMode == MultiInputMode.WaitAll)
+                        {
+                            tasks.Add(SkipUnreachableBranchAsync(target));
                         }
                         else
                         {
-                            tasks.Add(SkipUnreachableBranchAsync(target));
+                            var targetIncoming = profile.GetIncomingConnections(target.Id).ToList();
+                            if (targetIncoming.All(c => targetSignals.TryGetValue(c.Id, out var s) && (s == "Inactive" || s == "Skipped")))
+                            {
+                                tasks.Add(SkipUnreachableBranchAsync(target));
+                            }
                         }
                     }
                 }
@@ -363,7 +481,7 @@ public class StartupExecutionEngine : IStartupExecutionEngine
 
             async Task SkipUnreachableBranchAsync(StartupNode node)
             {
-                if (node.Type == StartupNodeType.Gate)
+                if (node.Type == StartupNodeType.Gate || executedNodes.Contains(node.Id))
                 {
                     return;
                 }
@@ -403,13 +521,14 @@ public class StartupExecutionEngine : IStartupExecutionEngine
     }
 
     private async Task<NodeExecutionResult> ExecuteSingleNodeAsync(
-        StartupNode node, 
+        StartupNode node,
         StartupProfile profile,
         Dictionary<string, StartupNode> nodesById,
         Dictionary<string, NodeGroup> groupsById,
         ConcurrentDictionary<string, ConcurrentDictionary<string, string>> receivedSignals,
         ConcurrentHashSet<string> executedNodes,
         ConcurrentHashSet<string> skippedNodes,
+        SemaphoreSlim concurrencySemaphore,
         Func<StartupNode, Task> runNodeChainAsync,
         CancellationToken token)
     {
@@ -424,10 +543,10 @@ public class StartupExecutionEngine : IStartupExecutionEngine
             case StartupNodeType.Notification:
                 EmitLog(LogLevel.Info, $"Отправка уведомления: \"{node.NotificationTitle}\"", node.Id, node.Title);
                 bool sent = await _notificationService.SendNotificationAsync(
-                    node.NotificationTitle, 
-                    node.NotificationMessage, 
-                    node.NotificationSeverity, 
-                    node.NotificationSilent, 
+                    node.NotificationTitle,
+                    node.NotificationMessage,
+                    node.NotificationSeverity,
+                    node.NotificationSilent,
                     token).ConfigureAwait(false);
                 return NodeExecutionResult.Success(node.Id, "Output", sent ? "Уведомление доставлено в Центр событий" : "Отправлено");
 
@@ -435,22 +554,32 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                 return await ExecuteLoadGuardAsync(node, token).ConfigureAwait(false);
 
             case StartupNodeType.Condition:
-                return await ExecuteConditionNodeAsync(node, token).ConfigureAwait(false);
+                return await ExecuteConditionNodeAsync(node, profile, nodesById, token).ConfigureAwait(false);
 
             case StartupNodeType.Loop:
                 return await ExecuteLoopNodeAsync(node, profile, nodesById, receivedSignals, executedNodes, skippedNodes, runNodeChainAsync, token).ConfigureAwait(false);
 
             case StartupNodeType.Process:
                 NodeGroup? parentGroup = !string.IsNullOrEmpty(node.GroupId) && groupsById.TryGetValue(node.GroupId, out var g) ? g : null;
-                return await ExecuteProcessWithThrottlingAsync(node, parentGroup, profile.LoadSettings, token).ConfigureAwait(false);
+                return await ExecuteProcessWithThrottlingAsync(node, parentGroup, profile.LoadSettings, concurrencySemaphore, token).ConfigureAwait(false);
 
             case StartupNodeType.Gate:
                 return ExecuteGateNode(node, profile, nodesById, receivedSignals);
 
             case StartupNodeType.UserPrompt:
-                // Auto-confirm or prompt
-                EmitLog(LogLevel.Info, $"Запрос пользователя: \"{node.PromptQuestion}\" (принят автоматически)", node.Id, node.Title);
-                return NodeExecutionResult.Success(node.Id, "Output", "Подтверждено");
+                if (UserPromptHandler != null)
+                {
+                    EmitLog(LogLevel.Info, $"Ожидание ответа пользователя: \"{node.PromptQuestion}\"...", node.Id, node.Title);
+                    bool accepted = await UserPromptHandler(node, token).ConfigureAwait(false);
+                    return accepted
+                        ? NodeExecutionResult.Success(node.Id, "Output", "Подтверждено пользователем")
+                        : NodeExecutionResult.Failure(node.Id, "Отклонено пользователем");
+                }
+
+                EmitLog(LogLevel.Info, $"Запрос пользователя: \"{node.PromptQuestion}\" (авто-выбор: {node.PromptDefaultAccept})", node.Id, node.Title);
+                return node.PromptDefaultAccept
+                    ? NodeExecutionResult.Success(node.Id, "Output", "Подтверждено")
+                    : NodeExecutionResult.Failure(node.Id, "Отклонено по умолчанию");
 
             default:
                 return NodeExecutionResult.Success(node.Id, "Output");
@@ -458,8 +587,8 @@ public class StartupExecutionEngine : IStartupExecutionEngine
     }
 
     private NodeExecutionResult ExecuteGateNode(
-        StartupNode node, 
-        StartupProfile profile, 
+        StartupNode node,
+        StartupProfile profile,
         Dictionary<string, StartupNode> nodesById,
         ConcurrentDictionary<string, ConcurrentDictionary<string, string>> receivedSignals)
     {
@@ -468,7 +597,6 @@ public class StartupExecutionEngine : IStartupExecutionEngine
 
         if (incoming.Count == 0)
         {
-            // Standalone gate with no inputs passes by default
             passed = true;
         }
         else
@@ -487,23 +615,15 @@ public class StartupExecutionEngine : IStartupExecutionEngine
             switch (node.GateType)
             {
                 case GateType.And:
-                    // All incoming connections must be active and true
                     passed = incoming.All(IsInputTrue);
                     break;
-
                 case GateType.Or:
-                    // At least one incoming connection is active and true
                     passed = incoming.Any(IsInputTrue);
                     break;
-
                 case GateType.Xor:
-                    // Exactly one incoming connection is active and true
-                    int trueCount = incoming.Count(IsInputTrue);
-                    passed = trueCount == 1;
+                    passed = incoming.Count(IsInputTrue) == 1;
                     break;
-
                 case GateType.Not:
-                    // Invert: true if no incoming connection is active and true
                     passed = !incoming.Any(IsInputTrue);
                     break;
             }
@@ -541,14 +661,18 @@ public class StartupExecutionEngine : IStartupExecutionEngine
             }
 
             EmitLog(LogLevel.Info, $"Текущая нагрузка высока: CPU {snap.CpuUsagePercent:F1}%, RAM {snap.AvailableRamMb} MB. Ожидание снижения...", node.Id, node.Title);
-            await Task.Delay(1000, token).ConfigureAwait(false);
+            await Task.Delay(500, token).ConfigureAwait(false);
         }
 
         EmitLog(LogLevel.Warning, $"Таймаут контроля нагрузки ({maxWait}s)! Запуск разрешен принудительно.", node.Id, node.Title);
         return NodeExecutionResult.Success(node.Id, "Output", "Таймаут ожидания спада нагрузки (запуск продолжен)");
     }
 
-    public async Task<bool> EvaluateConditionAsync(StartupNode node, CancellationToken token)
+    public async Task<bool> EvaluateConditionAsync(
+        StartupNode node,
+        CancellationToken token,
+        StartupProfile? profile = null,
+        Dictionary<string, StartupNode>? nodesById = null)
     {
         bool result = false;
 
@@ -559,18 +683,18 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                 break;
 
             case ConditionType.ProcessRunning:
-                string procName = Path.GetFileNameWithoutExtension(node.ConditionTarget).Trim();
-                result = Process.GetProcessesByName(procName).Length > 0;
+                string procName = Path.GetFileNameWithoutExtension(node.ConditionTarget ?? string.Empty).Trim();
+                result = !string.IsNullOrEmpty(procName) && Process.GetProcessesByName(procName).Length > 0;
                 break;
 
             case ConditionType.PathExists:
-                string path = Environment.ExpandEnvironmentVariables(node.ConditionTarget);
+                string path = Environment.ExpandEnvironmentVariables(node.ConditionTarget ?? string.Empty);
                 result = File.Exists(path) || Directory.Exists(path);
                 break;
 
             case ConditionType.CpuBelow:
                 var snap = _loadMonitor.GetCurrentSnapshot();
-                double threshold = double.TryParse(node.ConditionValue, out double c) ? c : 80.0;
+                double threshold = double.TryParse(node.ConditionValue, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double c) ? c : 80.0;
                 result = snap.CpuUsagePercent < threshold;
                 break;
 
@@ -581,16 +705,27 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                 break;
 
             case ConditionType.EnvironmentVariable:
-                string? envVal = Environment.GetEnvironmentVariable(node.ConditionTarget);
+                string? envVal = Environment.GetEnvironmentVariable(node.ConditionTarget ?? string.Empty);
                 result = string.Equals(envVal, node.ConditionValue, StringComparison.OrdinalIgnoreCase);
                 break;
 
             case ConditionType.DayOfWeek:
-                result = DateTime.Now.DayOfWeek.ToString().Equals(node.ConditionValue, StringComparison.OrdinalIgnoreCase);
+                result = DateTime.Now.DayOfWeek.ToString().Equals(node.ConditionValue?.Trim(), StringComparison.OrdinalIgnoreCase);
                 break;
 
             case ConditionType.ExitCodeSuccess:
-                result = true;
+                if (profile != null && nodesById != null)
+                {
+                    var preds = profile.GetIncomingConnections(node.Id)
+                        .Select(conn => nodesById.TryGetValue(conn.SourceNodeId, out var p) ? p : null)
+                        .Where(p => p != null)
+                        .ToList();
+                    result = preds.Count == 0 || preds.All(p => p!.ExecutionState == NodeExecutionState.Succeeded);
+                }
+                else
+                {
+                    result = true;
+                }
                 break;
         }
 
@@ -602,9 +737,13 @@ public class StartupExecutionEngine : IStartupExecutionEngine
         return result;
     }
 
-    private async Task<NodeExecutionResult> ExecuteConditionNodeAsync(StartupNode node, CancellationToken token)
+    private async Task<NodeExecutionResult> ExecuteConditionNodeAsync(
+        StartupNode node,
+        StartupProfile profile,
+        Dictionary<string, StartupNode> nodesById,
+        CancellationToken token)
     {
-        bool result = await EvaluateConditionAsync(node, token).ConfigureAwait(false);
+        bool result = await EvaluateConditionAsync(node, token, profile, nodesById).ConfigureAwait(false);
         string branch = result ? "True" : "False";
         EmitLog(LogLevel.Info, $"Результат условия: {result} -> переход по ветви [{branch}]", node.Id, node.Title);
 
@@ -631,12 +770,10 @@ public class StartupExecutionEngine : IStartupExecutionEngine
         int maxIters = Math.Max(1, node.LoopMaxIterations);
         int delay = Math.Max(0, node.LoopDelayMs);
 
-        // Find loop body connections
         var bodyConnections = profile.GetOutgoingConnections(node.Id)
             .Where(c => string.Equals(c.SourcePort, "LoopBody", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        // Identify all downstream nodes that belong to the loop body subgraph
         var loopBodyNodes = new HashSet<string>();
         if (bodyConnections.Count > 0)
         {
@@ -667,16 +804,16 @@ public class StartupExecutionEngine : IStartupExecutionEngine
         {
             token.ThrowIfCancellationRequested();
             node.CurrentIteration = i;
+            NotifyState(node.Id, NodeExecutionState.Running);
 
             EmitLog(LogLevel.Info, $"Цикл [{node.Title}]: итерация #{i}/{maxIters}", node.Id, node.Title);
 
-            // In WhileCondition loop, evaluate condition before iteration
             if (node.LoopType == LoopType.WhileCondition)
             {
-                bool cond = await EvaluateConditionAsync(node, token).ConfigureAwait(false);
+                bool cond = await EvaluateConditionAsync(node, token, profile, nodesById).ConfigureAwait(false);
                 if (!cond)
                 {
-                    EmitLog(LogLevel.Info, $"Цикл [{node.Title}]: условие завершения цикла ложно, выход из цикла.", node.Id, node.Title);
+                    EmitLog(LogLevel.Info, $"Цикл [{node.Title}]: условие продолжения ложно, выход из цикла.", node.Id, node.Title);
                     break;
                 }
             }
@@ -686,10 +823,8 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                 await Task.Delay(delay, token).ConfigureAwait(false);
             }
 
-            // If we have nodes connected to LoopBody, execute them for this iteration
             if (bodyConnections.Count > 0)
             {
-                // Reset loop body nodes for this iteration
                 foreach (var bodyNodeId in loopBodyNodes)
                 {
                     if (nodesById.TryGetValue(bodyNodeId, out var bodyNode))
@@ -702,7 +837,6 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                     receivedSignals.TryRemove(bodyNodeId, out _);
                 }
 
-                // Seed signals from the loop node to the entry points of the body
                 var iterationTasks = new List<Task>();
                 foreach (var bc in bodyConnections)
                 {
@@ -716,10 +850,9 @@ public class StartupExecutionEngine : IStartupExecutionEngine
 
                 await Task.WhenAll(iterationTasks).ConfigureAwait(false);
 
-                // Check iteration result for RetryUntilSuccess
                 if (node.LoopType == LoopType.RetryUntilSuccess)
                 {
-                    bool allSucceeded = bodyConnections.All(c => 
+                    bool allSucceeded = bodyConnections.All(c =>
                         nodesById.TryGetValue(c.TargetNodeId, out var t) && t.ExecutionState == NodeExecutionState.Succeeded);
 
                     if (allSucceeded && node.LoopBreakOnSuccess)
@@ -731,7 +864,6 @@ public class StartupExecutionEngine : IStartupExecutionEngine
             }
             else
             {
-                // No body connected, just delay / retry check
                 if (node.LoopType == LoopType.RetryUntilSuccess && node.LoopBreakOnSuccess)
                 {
                     break;
@@ -743,38 +875,42 @@ public class StartupExecutionEngine : IStartupExecutionEngine
     }
 
     private async Task<NodeExecutionResult> ExecuteProcessWithThrottlingAsync(
-        StartupNode node, 
+        StartupNode node,
         NodeGroup? group,
-        LoadSettings loadSettings, 
+        LoadSettings loadSettings,
+        SemaphoreSlim concurrencySemaphore,
         CancellationToken token)
     {
         bool shouldThrottle = loadSettings.EnableLoadThrottling || (group != null && group.Throttled);
 
-        // 1. Throttling and Concurrency Control
         if (shouldThrottle)
         {
-            // Concurrency limit
-            await _concurrencySemaphore.WaitAsync(token).ConfigureAwait(false);
+            await concurrencySemaphore.WaitAsync(token).ConfigureAwait(false);
         }
 
         try
         {
-            // System CPU load check before launch
             if (shouldThrottle)
             {
                 var snap = _loadMonitor.GetCurrentSnapshot();
-                if (snap.CpuUsagePercent > loadSettings.MaxCpuThresholdPercent)
+                bool cpuHigh = snap.CpuUsagePercent > loadSettings.MaxCpuThresholdPercent;
+                bool ramLow = snap.TotalRamMb > 0 && snap.AvailableRamMb < loadSettings.MinAvailableRamMb;
+
+                if (cpuHigh || ramLow)
                 {
-                    EmitLog(LogLevel.Info, $"Троттлинг: CPU загружен на {snap.CpuUsagePercent:F1}% (> {loadSettings.MaxCpuThresholdPercent}%). Ожидание спада...", node.Id, node.Title);
-                    int waitedSec = 0;
-                    while (waitedSec < loadSettings.MaxCooldownWaitSeconds)
+                    EmitLog(LogLevel.Info, $"Троттлинг: CPU {snap.CpuUsagePercent:F1}% (порог {loadSettings.MaxCpuThresholdPercent}%), RAM {snap.AvailableRamMb} MB. Ожидание спада...", node.Id, node.Title);
+                    int waitedIterations = 0;
+                    int maxChecks = Math.Max(1, loadSettings.MaxCooldownWaitSeconds);
+                    while (waitedIterations < maxChecks)
                     {
-                        await Task.Delay(loadSettings.LoadCheckIntervalMs, token).ConfigureAwait(false);
-                        waitedSec++;
+                        await Task.Delay(Math.Max(10, loadSettings.LoadCheckIntervalMs), token).ConfigureAwait(false);
+                        waitedIterations++;
                         var newSnap = _loadMonitor.GetCurrentSnapshot();
-                        if (newSnap.CpuUsagePercent <= loadSettings.MaxCpuThresholdPercent)
+                        bool newCpuOk = newSnap.CpuUsagePercent <= loadSettings.MaxCpuThresholdPercent;
+                        bool newRamOk = newSnap.TotalRamMb == 0 || newSnap.AvailableRamMb >= loadSettings.MinAvailableRamMb;
+                        if (newCpuOk && newRamOk)
                         {
-                            EmitLog(LogLevel.Info, $"CPU остыл до {newSnap.CpuUsagePercent:F1}%. Запуск продолжается.", node.Id, node.Title);
+                            EmitLog(LogLevel.Info, $"Ресурсы стабилизировались (CPU {newSnap.CpuUsagePercent:F1}%, RAM {newSnap.AvailableRamMb} MB). Запуск продолжается.", node.Id, node.Title);
                             break;
                         }
                     }
@@ -798,7 +934,7 @@ public class StartupExecutionEngine : IStartupExecutionEngine
                 node.TimeoutSeconds,
                 token).ConfigureAwait(false);
 
-            if (loadSettings.StaggerDelayMilliseconds > 0)
+            if (shouldThrottle && loadSettings.StaggerDelayMilliseconds > 0)
             {
                 await Task.Delay(loadSettings.StaggerDelayMilliseconds, token).ConfigureAwait(false);
             }
@@ -814,7 +950,7 @@ public class StartupExecutionEngine : IStartupExecutionEngine
         {
             if (shouldThrottle)
             {
-                _concurrencySemaphore.Release();
+                concurrencySemaphore.Release();
             }
         }
     }

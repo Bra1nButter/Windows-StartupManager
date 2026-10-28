@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -8,6 +10,8 @@ using WindowsStartupManager.Core.Models;
 using WindowsStartupManager.Core.Services;
 
 namespace WindowsStartupManager.UI.ViewModels;
+
+public record GroupOption(string Id, string Title);
 
 public class MainWindowViewModel : ViewModelBase
 {
@@ -21,15 +25,27 @@ public class MainWindowViewModel : ViewModelBase
     private StartupProfile _currentProfile = new();
     private NodeViewModel? _selectedNode;
     private GroupViewModel? _selectedGroup;
-    private string _activeView = "NodeGraph"; // "NodeGraph" or "LinearList" or "Logs"
+    private NodeViewModel? _nodeToAddToSelectedGroup;
+    private string _activeView = "NodeGraph";
     private double _cpuUsage;
     private long _availableRamMb;
+    private long _totalRamMb = 8192;
     private bool _isWindowsStartupEnabled;
     private double _overallProgress;
     private bool _isRunning;
     private bool _isPaused;
     private string _statusMessage = "Готов к работе";
     private string _searchFilter = string.Empty;
+    private string _logSearchFilter = string.Empty;
+    private string _startupSearchFilter = string.Empty;
+    private bool _isLeftPanelVisible = true;
+    private bool _isRightPanelVisible = true;
+    private bool _isMinimapVisible = true;
+    private double _viewportZoom = 1.0;
+    private Point _viewportLocation = new(0, 0);
+    private Point _lastContextMenuGraphLocation = new(180, 140);
+    private bool _suppressSelectionSync;
+    private bool _isMovingGroupChildren;
 
     public ObservableCollection<StartupProfile> Profiles { get; } = [];
 
@@ -38,9 +54,10 @@ public class MainWindowViewModel : ViewModelBase
         get => _currentProfile;
         set
         {
-            if (SetProperty(ref _currentProfile, value))
+            if (SetProperty(ref _currentProfile, value) && value != null)
             {
                 LoadGraphFromProfile(value);
+                NotifyLoadSettingsChanged();
             }
         }
     }
@@ -49,17 +66,54 @@ public class MainWindowViewModel : ViewModelBase
     public ObservableCollection<GroupViewModel> Groups { get; } = [];
     public ObservableCollection<ConnectionViewModel> Connections { get; } = [];
     public ObservableCollection<ExecutionLogEntry> Logs { get; } = [];
+    public ObservableCollection<WindowsStartupEntry> SystemStartupEntries { get; } = [];
+    public ObservableCollection<GroupOption> AvailableGroupOptions { get; } = [];
+    public ObservableCollection<NodeViewModel> UngroupedNodes { get; } = [];
 
     public PendingConnectionViewModel PendingConnection { get; } = new();
+
+    public Point LastContextMenuGraphLocation
+    {
+        get => _lastContextMenuGraphLocation;
+        set => SetProperty(ref _lastContextMenuGraphLocation, value);
+    }
+
+    public NodeViewModel? NodeToAddToSelectedGroup
+    {
+        get => _nodeToAddToSelectedGroup;
+        set => SetProperty(ref _nodeToAddToSelectedGroup, value);
+    }
 
     public NodeViewModel? SelectedNode
     {
         get => _selectedNode;
         set
         {
-            if (SetProperty(ref _selectedNode, value) && value != null)
+            if (SetProperty(ref _selectedNode, value))
             {
-                SelectedGroup = null;
+                if (!_suppressSelectionSync)
+                {
+                    _suppressSelectionSync = true;
+                    try
+                    {
+                        foreach (var n in Nodes)
+                        {
+                            n.IsSelected = n == value;
+                        }
+                        if (value != null)
+                        {
+                            foreach (var g in Groups) g.IsSelected = false;
+                            SelectedGroup = null;
+                        }
+                    }
+                    finally
+                    {
+                        _suppressSelectionSync = false;
+                    }
+                }
+                OnPropertyChanged(nameof(HasNothingSelected));
+                (RunSelectedNodeCommand as RelayCommand)?.RaiseCanExecuteChanged();
+                (DuplicateSelectedNodeCommand as RelayCommand)?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -69,12 +123,32 @@ public class MainWindowViewModel : ViewModelBase
         get => _selectedGroup;
         set
         {
-            if (SetProperty(ref _selectedGroup, value) && value != null)
+            if (SetProperty(ref _selectedGroup, value))
             {
-                SelectedNode = null;
+                if (!_suppressSelectionSync && value != null)
+                {
+                    _suppressSelectionSync = true;
+                    try
+                    {
+                        foreach (var g in Groups)
+                        {
+                            g.IsSelected = g == value;
+                        }
+                        foreach (var n in Nodes) n.IsSelected = false;
+                        SelectedNode = null;
+                    }
+                    finally
+                    {
+                        _suppressSelectionSync = false;
+                    }
+                }
+                OnPropertyChanged(nameof(HasNothingSelected));
+                RefreshGroupMemberships();
             }
         }
     }
+
+    public bool HasNothingSelected => SelectedNode == null && SelectedGroup == null;
 
     public string ActiveView
     {
@@ -85,14 +159,62 @@ public class MainWindowViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(IsNodeGraphView));
                 OnPropertyChanged(nameof(IsLinearListView));
+                OnPropertyChanged(nameof(IsSystemStartupView));
+                OnPropertyChanged(nameof(IsLoadSettingsView));
                 OnPropertyChanged(nameof(IsLogsView));
+
+                if (value == "SystemStartup")
+                {
+                    RefreshSystemStartupEntries();
+                }
             }
         }
     }
 
     public bool IsNodeGraphView => ActiveView == "NodeGraph";
     public bool IsLinearListView => ActiveView == "LinearList";
+    public bool IsSystemStartupView => ActiveView == "SystemStartup";
+    public bool IsLoadSettingsView => ActiveView == "LoadSettings";
     public bool IsLogsView => ActiveView == "Logs";
+
+    public bool IsLeftPanelVisible
+    {
+        get => _isLeftPanelVisible;
+        set => SetProperty(ref _isLeftPanelVisible, value);
+    }
+
+    public bool IsRightPanelVisible
+    {
+        get => _isRightPanelVisible;
+        set => SetProperty(ref _isRightPanelVisible, value);
+    }
+
+    public bool IsMinimapVisible
+    {
+        get => _isMinimapVisible;
+        set => SetProperty(ref _isMinimapVisible, value);
+    }
+
+    public double ViewportZoom
+    {
+        get => _viewportZoom;
+        set
+        {
+            double clamped = Math.Clamp(value, 0.25, 2.5);
+            if (SetProperty(ref _viewportZoom, clamped))
+            {
+                OnPropertyChanged(nameof(ZoomPercentText));
+            }
+        }
+    }
+
+    public string ZoomPercentText => $"{ViewportZoom * 100:F0}%";
+
+    public Point ViewportLocation
+    {
+        get => _viewportLocation;
+        set => SetProperty(ref _viewportLocation, value);
+    }
 
     public double CpuUsage
     {
@@ -103,7 +225,33 @@ public class MainWindowViewModel : ViewModelBase
     public long AvailableRamMb
     {
         get => _availableRamMb;
-        set => SetProperty(ref _availableRamMb, value);
+        set
+        {
+            if (SetProperty(ref _availableRamMb, value))
+            {
+                OnPropertyChanged(nameof(RamUsedPercent));
+            }
+        }
+    }
+
+    public long TotalRamMb
+    {
+        get => _totalRamMb;
+        set
+        {
+            if (SetProperty(ref _totalRamMb, Math.Max(1, value)))
+            {
+                OnPropertyChanged(nameof(RamUsedPercent));
+            }
+        }
+    }
+
+    public double RamUsedPercent
+    {
+        get => TotalRamMb > 0
+            ? Math.Clamp((double)(TotalRamMb - AvailableRamMb) / TotalRamMb * 100.0, 0.0, 100.0)
+            : 0.0;
+        set { }
     }
 
     public bool IsWindowsStartupEnabled
@@ -132,6 +280,7 @@ public class MainWindowViewModel : ViewModelBase
             if (SetProperty(ref _isRunning, value))
             {
                 (RunGraphCommand as RelayCommand)?.RaiseCanExecuteChanged();
+                (RunSelectedNodeCommand as RelayCommand)?.RaiseCanExecuteChanged();
                 (PauseResumeCommand as RelayCommand)?.RaiseCanExecuteChanged();
                 (StopGraphCommand as RelayCommand)?.RaiseCanExecuteChanged();
             }
@@ -150,7 +299,7 @@ public class MainWindowViewModel : ViewModelBase
         }
     }
 
-    public string PauseResumeText => IsPaused ? "Возобновить" : "Пауза";
+    public string PauseResumeText => IsPaused ? "▶ Продолжить" : "⏸ Пауза";
 
     public string StatusMessage
     {
@@ -170,12 +319,192 @@ public class MainWindowViewModel : ViewModelBase
         }
     }
 
+    public string LogSearchFilter
+    {
+        get => _logSearchFilter;
+        set
+        {
+            if (SetProperty(ref _logSearchFilter, value))
+            {
+                OnPropertyChanged(nameof(FilteredLogs));
+            }
+        }
+    }
+
+    public string StartupSearchFilter
+    {
+        get => _startupSearchFilter;
+        set
+        {
+            if (SetProperty(ref _startupSearchFilter, value))
+            {
+                OnPropertyChanged(nameof(FilteredSystemStartupEntries));
+            }
+        }
+    }
+
     public IEnumerable<NodeViewModel> FilteredNodes =>
         string.IsNullOrWhiteSpace(SearchFilter)
             ? Nodes
             : Nodes.Where(n => n.Title.Contains(SearchFilter, StringComparison.OrdinalIgnoreCase) ||
                                n.Type.ToString().Contains(SearchFilter, StringComparison.OrdinalIgnoreCase) ||
+                               n.SummaryText.Contains(SearchFilter, StringComparison.OrdinalIgnoreCase) ||
                                n.Description.Contains(SearchFilter, StringComparison.OrdinalIgnoreCase));
+
+    public IEnumerable<ExecutionLogEntry> FilteredLogs =>
+        string.IsNullOrWhiteSpace(LogSearchFilter)
+            ? Logs
+            : Logs.Where(l => l.Message.Contains(LogSearchFilter, StringComparison.OrdinalIgnoreCase) ||
+                              (l.NodeTitle != null && l.NodeTitle.Contains(LogSearchFilter, StringComparison.OrdinalIgnoreCase)) ||
+                              l.Level.ToString().Contains(LogSearchFilter, StringComparison.OrdinalIgnoreCase));
+
+    public IEnumerable<WindowsStartupEntry> FilteredSystemStartupEntries =>
+        string.IsNullOrWhiteSpace(StartupSearchFilter)
+            ? SystemStartupEntries
+            : SystemStartupEntries.Where(e => e.Name.Contains(StartupSearchFilter, StringComparison.OrdinalIgnoreCase) ||
+                                              e.Command.Contains(StartupSearchFilter, StringComparison.OrdinalIgnoreCase) ||
+                                              e.Location.Contains(StartupSearchFilter, StringComparison.OrdinalIgnoreCase));
+
+    #region Profile & LoadSettings Observable Wrappers
+    public string ProfileName
+    {
+        get => CurrentProfile.Name;
+        set
+        {
+            if (CurrentProfile.Name != value)
+            {
+                CurrentProfile.Name = value;
+                OnPropertyChanged();
+                RefreshScriptSummary();
+            }
+        }
+    }
+
+    public string ProfileDescription
+    {
+        get => CurrentProfile.Description;
+        set
+        {
+            if (CurrentProfile.Description != value)
+            {
+                CurrentProfile.Description = value;
+                OnPropertyChanged();
+                RefreshScriptSummary();
+            }
+        }
+    }
+
+    public bool EnableLoadThrottling
+    {
+        get => CurrentProfile.LoadSettings.EnableLoadThrottling;
+        set
+        {
+            if (CurrentProfile.LoadSettings.EnableLoadThrottling != value)
+            {
+                CurrentProfile.LoadSettings.EnableLoadThrottling = value;
+                NotifyLoadSettingsChanged();
+            }
+        }
+    }
+
+    public double MaxCpuThresholdPercent
+    {
+        get => CurrentProfile.LoadSettings.MaxCpuThresholdPercent;
+        set
+        {
+            double clamped = Math.Clamp(value, 10.0, 100.0);
+            if (Math.Abs(CurrentProfile.LoadSettings.MaxCpuThresholdPercent - clamped) > 0.01)
+            {
+                CurrentProfile.LoadSettings.MaxCpuThresholdPercent = clamped;
+                NotifyLoadSettingsChanged();
+            }
+        }
+    }
+
+    public long MinAvailableRamMb
+    {
+        get => CurrentProfile.LoadSettings.MinAvailableRamMb;
+        set
+        {
+            long clamped = Math.Max(64, value);
+            if (CurrentProfile.LoadSettings.MinAvailableRamMb != clamped)
+            {
+                CurrentProfile.LoadSettings.MinAvailableRamMb = clamped;
+                NotifyLoadSettingsChanged();
+            }
+        }
+    }
+
+    public int MaxConcurrentProcesses
+    {
+        get => CurrentProfile.LoadSettings.MaxConcurrentProcesses;
+        set
+        {
+            int clamped = Math.Clamp(value, 1, 32);
+            if (CurrentProfile.LoadSettings.MaxConcurrentProcesses != clamped)
+            {
+                CurrentProfile.LoadSettings.MaxConcurrentProcesses = clamped;
+                NotifyLoadSettingsChanged();
+            }
+        }
+    }
+
+    public int StaggerDelayMilliseconds
+    {
+        get => CurrentProfile.LoadSettings.StaggerDelayMilliseconds;
+        set
+        {
+            int clamped = Math.Max(0, value);
+            if (CurrentProfile.LoadSettings.StaggerDelayMilliseconds != clamped)
+            {
+                CurrentProfile.LoadSettings.StaggerDelayMilliseconds = clamped;
+                NotifyLoadSettingsChanged();
+            }
+        }
+    }
+
+    public int MaxCooldownWaitSeconds
+    {
+        get => CurrentProfile.LoadSettings.MaxCooldownWaitSeconds;
+        set
+        {
+            int clamped = Math.Max(1, value);
+            if (CurrentProfile.LoadSettings.MaxCooldownWaitSeconds != clamped)
+            {
+                CurrentProfile.LoadSettings.MaxCooldownWaitSeconds = clamped;
+                NotifyLoadSettingsChanged();
+            }
+        }
+    }
+
+    public int LoadCheckIntervalMs
+    {
+        get => CurrentProfile.LoadSettings.LoadCheckIntervalMs;
+        set
+        {
+            int clamped = Math.Max(50, value);
+            if (CurrentProfile.LoadSettings.LoadCheckIntervalMs != clamped)
+            {
+                CurrentProfile.LoadSettings.LoadCheckIntervalMs = clamped;
+                NotifyLoadSettingsChanged();
+            }
+        }
+    }
+
+    private void NotifyLoadSettingsChanged()
+    {
+        OnPropertyChanged(nameof(ProfileName));
+        OnPropertyChanged(nameof(ProfileDescription));
+        OnPropertyChanged(nameof(EnableLoadThrottling));
+        OnPropertyChanged(nameof(MaxCpuThresholdPercent));
+        OnPropertyChanged(nameof(MinAvailableRamMb));
+        OnPropertyChanged(nameof(MaxConcurrentProcesses));
+        OnPropertyChanged(nameof(StaggerDelayMilliseconds));
+        OnPropertyChanged(nameof(MaxCooldownWaitSeconds));
+        OnPropertyChanged(nameof(LoadCheckIntervalMs));
+        RefreshScriptSummary();
+    }
+    #endregion
 
     private string _scriptSummaryText = string.Empty;
     public string ScriptSummaryText
@@ -186,21 +515,21 @@ public class MainWindowViewModel : ViewModelBase
 
     public void RefreshScriptSummary()
     {
-        var sb = new System.Text.StringBuilder();
+        var sb = new StringBuilder();
         sb.AppendLine("================================================================================");
         sb.AppendLine($" ТЕКСТОВЫЙ СЦЕНАРИЙ ЗАПУСКА: \"{CurrentProfile.Name}\"");
         sb.AppendLine($" Описание: {CurrentProfile.Description}");
         sb.AppendLine($" Создан: {CurrentProfile.CreatedAt:yyyy-MM-dd HH:mm:ss} UTC");
-        sb.AppendLine($" Ограничение нагрузки: {(CurrentProfile.LoadSettings.EnableLoadThrottling ? $"Включено (CPU <= {CurrentProfile.LoadSettings.MaxCpuThresholdPercent}%, Concurrency <= {CurrentProfile.LoadSettings.MaxConcurrentProcesses})" : "Отключено")}");
+        sb.AppendLine($" Ограничение нагрузки: {(CurrentProfile.LoadSettings.EnableLoadThrottling ? $"Включено (CPU <= {CurrentProfile.LoadSettings.MaxCpuThresholdPercent}%, RAM >= {CurrentProfile.LoadSettings.MinAvailableRamMb} MB, Потоков <= {CurrentProfile.LoadSettings.MaxConcurrentProcesses}, Интервал: {CurrentProfile.LoadSettings.StaggerDelayMilliseconds} мс)" : "Отключено")}");
         sb.AppendLine("================================================================================");
         sb.AppendLine();
 
         if (Groups.Count > 0)
         {
-            sb.AppendLine("📁 ГРУППЫ УЗЛОВ:");
+            sb.AppendLine("📁 ПАПКИ / ГРУППЫ УЗЛОВ:");
             foreach (var g in Groups)
             {
-                sb.AppendLine($"  • Группа: [{g.Title}] (Режим: {g.ExecutionMode}, Включена: {g.IsEnabled}, Задержка: {g.GroupDelayMs} ms)");
+                sb.AppendLine($"  • Папка: [{g.Title}] (Узлов: {g.MemberNodes.Count}, Режим: {g.ExecutionMode}, Включена: {g.IsEnabled}, Задержка: {g.GroupDelayMs} ms)");
             }
             sb.AppendLine();
         }
@@ -211,7 +540,7 @@ public class MainWindowViewModel : ViewModelBase
         {
             var node = orderedNodes[i];
             string groupName = !string.IsNullOrEmpty(node.GroupId) && Groups.Any(g => g.Id == node.GroupId)
-                ? $" (в группе \"{Groups.First(g => g.Id == node.GroupId).Title}\")"
+                ? $" (в папке \"{Groups.First(g => g.Id == node.GroupId).Title}\")"
                 : string.Empty;
 
             string typeIcon = node.Type switch
@@ -228,19 +557,19 @@ public class MainWindowViewModel : ViewModelBase
             };
 
             sb.AppendLine($"[{node.Model.OrderIndex}] {typeIcon}: \"{node.Title}\"{groupName}");
-            sb.AppendLine($"    • Статус: {(node.IsEnabled ? "Активен" : "Отключен")} | Входной режим: {node.MultiInputBadge}");
+            sb.AppendLine($"    • Статус: {(node.IsEnabled ? "Активен" : "Отключен")} | Входной режим: {node.MultiInputBadge} (Входов: {node.InputConnectors.Count})");
 
             switch (node.Type)
             {
                 case StartupNodeType.Process:
                     sb.AppendLine($"    • Команда: {node.Model.ExecutablePath} {node.Model.Arguments}");
-                    sb.AppendLine($"    • Режим окна: {node.Model.WindowMode}, Admin: {node.Model.RunAsAdmin}, Ждать: {node.Model.WaitForExit}");
+                    sb.AppendLine($"    • Режим окна: {node.Model.WindowMode}, Admin: {node.Model.RunAsAdmin}, Ждать: {node.Model.WaitForExit}, Таймаут: {node.Model.TimeoutSeconds}с");
                     break;
                 case StartupNodeType.Delay:
                     sb.AppendLine($"    • Пауза: {node.Model.DelayMilliseconds} мс");
                     break;
                 case StartupNodeType.Notification:
-                    sb.AppendLine($"    • Центр событий: [{node.Model.NotificationTitle}] \"{node.Model.NotificationMessage}\" (Тип: {node.Model.NotificationSeverity})");
+                    sb.AppendLine($"    • Центр событий: [{node.Model.NotificationTitle}] \"{node.Model.NotificationMessage}\" (Тип: {node.Model.NotificationSeverity}, Тихий: {node.Model.NotificationSilent})");
                     break;
                 case StartupNodeType.Condition:
                     sb.AppendLine($"    • Проверка: {node.Model.ConditionType} [Цель: {node.Model.ConditionTarget}, Значение: {node.Model.ConditionValue}] (Инвертировать NOT: {node.Model.InvertCondition})");
@@ -253,6 +582,9 @@ public class MainWindowViewModel : ViewModelBase
                     break;
                 case StartupNodeType.Gate:
                     sb.AppendLine($"    • Логика шлюза: {node.Model.GateType} (AND/OR/XOR/NOT)");
+                    break;
+                case StartupNodeType.UserPrompt:
+                    sb.AppendLine($"    • Вопрос: \"{node.Model.PromptQuestion}\" (Таймаут: {node.Model.PromptTimeoutSeconds} сек, Авто-принятие: {node.Model.PromptDefaultAccept})");
                     break;
             }
 
@@ -278,19 +610,37 @@ public class MainWindowViewModel : ViewModelBase
 
     #region Commands
     public ICommand RunGraphCommand { get; }
+    public ICommand RunSelectedNodeCommand { get; }
     public ICommand PauseResumeCommand { get; }
     public ICommand StopGraphCommand { get; }
     public ICommand SaveProfileCommand { get; }
     public ICommand NewProfileCommand { get; }
     public ICommand DeleteProfileCommand { get; }
     public ICommand AddNodeCommand { get; }
+    public ICommand AddNodeAtCursorCommand { get; }
+    public ICommand DuplicateSelectedNodeCommand { get; }
     public ICommand AddGroupCommand { get; }
+    public ICommand AddGroupAtCursorCommand { get; }
+    public ICommand MoveNodeToNewGroupCommand { get; }
+    public ICommand RemoveNodeFromGroupCommand { get; }
+    public ICommand AssignNodeToSelectedGroupCommand { get; }
+    public ICommand DisconnectNodeConnectionsCommand { get; }
     public ICommand DeleteSelectedCommand { get; }
+    public ICommand AutoLayoutGraphCommand { get; }
+    public ICommand ZoomInCommand { get; }
+    public ICommand ZoomOutCommand { get; }
+    public ICommand ResetViewportCommand { get; }
+    public ICommand ToggleLeftPanelCommand { get; }
+    public ICommand ToggleRightPanelCommand { get; }
+    public ICommand ToggleMinimapCommand { get; }
     public ICommand ClearLogsCommand { get; }
+    public ICommand CopyLogsCommand { get; }
     public ICommand SendTestNotificationCommand { get; }
     public ICommand SwitchViewCommand { get; }
     public ICommand MoveNodeUpCommand { get; }
     public ICommand MoveNodeDownCommand { get; }
+    public ICommand RefreshSystemStartupCommand { get; }
+    public ICommand ImportStartupEntryCommand { get; }
 
     public ICommand ConnectionStartedCommand { get; }
     public ICommand ConnectionCompletedCommand { get; }
@@ -311,26 +661,62 @@ public class MainWindowViewModel : ViewModelBase
         _loadMonitor = loadMonitor ?? new WindowsSystemLoadMonitor();
         _notificationService = notificationService ?? new WindowsActionCenterNotificationService();
 
-        // Execution engine events
         _executionEngine.LogEmitted += OnEngineLogEmitted;
         _executionEngine.NodeStateChanged += OnEngineNodeStateChanged;
         _executionEngine.OverallProgressChanged += (s, p) => Application.Current?.Dispatcher.Invoke(() => OverallProgress = p);
 
-        // Commands
         RunGraphCommand = new RelayCommand(async () => await RunGraphAsync(), () => !IsRunning);
+        RunSelectedNodeCommand = new RelayCommand(async param =>
+        {
+            if (param is NodeViewModel target) SelectedNode = target;
+            await RunSelectedNodeAsync();
+        }, _ => !IsRunning && (SelectedNode != null));
         PauseResumeCommand = new RelayCommand(TogglePauseResume, () => IsRunning);
         StopGraphCommand = new RelayCommand(() => _executionEngine.Stop(), () => IsRunning);
         SaveProfileCommand = new RelayCommand(async () => await SaveCurrentProfileAsync());
         NewProfileCommand = new RelayCommand(CreateNewProfile);
         DeleteProfileCommand = new RelayCommand(DeleteCurrentProfile, () => Profiles.Count > 1);
-        AddNodeCommand = new RelayCommand(param => AddNode(param as StartupNodeType? ?? StartupNodeType.Process));
-        AddGroupCommand = new RelayCommand(AddGroup);
-        DeleteSelectedCommand = new RelayCommand(DeleteSelected);
-        ClearLogsCommand = new RelayCommand(() => Logs.Clear());
+        AddNodeCommand = new RelayCommand(param => AddNode(param is StartupNodeType t ? t : StartupNodeType.Process, useCursorLocation: false));
+        AddNodeAtCursorCommand = new RelayCommand(param => AddNode(param is StartupNodeType t ? t : StartupNodeType.Process, useCursorLocation: true));
+        DuplicateSelectedNodeCommand = new RelayCommand(param =>
+        {
+            if (param is NodeViewModel target) SelectedNode = target;
+            DuplicateSelectedNode();
+        }, _ => SelectedNode != null);
+        AddGroupCommand = new RelayCommand(() => AddGroup(useCursorLocation: false));
+        AddGroupAtCursorCommand = new RelayCommand(() => AddGroup(useCursorLocation: true));
+        MoveNodeToNewGroupCommand = new RelayCommand(param => MoveNodeToNewGroup(param as NodeViewModel ?? SelectedNode));
+        RemoveNodeFromGroupCommand = new RelayCommand(param => RemoveNodeFromGroup(param as NodeViewModel ?? SelectedNode));
+        AssignNodeToSelectedGroupCommand = new RelayCommand(() =>
+        {
+            if (SelectedGroup != null && NodeToAddToSelectedGroup != null)
+            {
+                AssignNodeToGroup(NodeToAddToSelectedGroup, SelectedGroup);
+                NodeToAddToSelectedGroup = UngroupedNodes.FirstOrDefault();
+            }
+        });
+        DisconnectNodeConnectionsCommand = new RelayCommand(param => DisconnectAllNodeConnections(param as NodeViewModel ?? SelectedNode));
+        DeleteSelectedCommand = new RelayCommand(param =>
+        {
+            if (param is NodeViewModel n) SelectedNode = n;
+            else if (param is GroupViewModel g) SelectedGroup = g;
+            DeleteSelected();
+        });
+        AutoLayoutGraphCommand = new RelayCommand(AutoLayoutGraph);
+        ZoomInCommand = new RelayCommand(() => ViewportZoom += 0.15);
+        ZoomOutCommand = new RelayCommand(() => ViewportZoom -= 0.15);
+        ResetViewportCommand = new RelayCommand(() => { ViewportZoom = 1.0; ViewportLocation = new Point(0, 0); });
+        ToggleLeftPanelCommand = new RelayCommand(() => IsLeftPanelVisible = !IsLeftPanelVisible);
+        ToggleRightPanelCommand = new RelayCommand(() => IsRightPanelVisible = !IsRightPanelVisible);
+        ToggleMinimapCommand = new RelayCommand(() => IsMinimapVisible = !IsMinimapVisible);
+        ClearLogsCommand = new RelayCommand(() => { Logs.Clear(); OnPropertyChanged(nameof(FilteredLogs)); });
+        CopyLogsCommand = new RelayCommand(CopyLogsToClipboard);
         SendTestNotificationCommand = new RelayCommand(async () => await SendTestNotificationAsync());
         SwitchViewCommand = new RelayCommand(param => ActiveView = param?.ToString() ?? "NodeGraph");
-        MoveNodeUpCommand = new RelayCommand(param => MoveNode(param as NodeViewModel, -1));
-        MoveNodeDownCommand = new RelayCommand(param => MoveNode(param as NodeViewModel, 1));
+        MoveNodeUpCommand = new RelayCommand(param => MoveNode(param as NodeViewModel ?? SelectedNode, -1));
+        MoveNodeDownCommand = new RelayCommand(param => MoveNode(param as NodeViewModel ?? SelectedNode, 1));
+        RefreshSystemStartupCommand = new RelayCommand(RefreshSystemStartupEntries);
+        ImportStartupEntryCommand = new RelayCommand(param => ImportStartupEntry(param as WindowsStartupEntry));
 
         ConnectionStartedCommand = new RelayCommand(param =>
         {
@@ -380,22 +766,20 @@ public class MainWindowViewModel : ViewModelBase
             }
         });
 
-        Nodes.CollectionChanged += (s, e) => { OnPropertyChanged(nameof(FilteredNodes)); RefreshScriptSummary(); };
+        Nodes.CollectionChanged += (s, e) => { OnPropertyChanged(nameof(FilteredNodes)); RefreshGroupMemberships(); RefreshScriptSummary(); };
         Connections.CollectionChanged += (s, e) => RefreshScriptSummary();
-        Groups.CollectionChanged += (s, e) => RefreshScriptSummary();
+        Groups.CollectionChanged += (s, e) => { RebuildGroupOptions(); RefreshGroupMemberships(); RefreshScriptSummary(); };
+        Logs.CollectionChanged += (s, e) => OnPropertyChanged(nameof(FilteredLogs));
+        SystemStartupEntries.CollectionChanged += (s, e) => OnPropertyChanged(nameof(FilteredSystemStartupEntries));
 
-        // Registry status
         _isWindowsStartupEnabled = _registryService.IsAppStartupEnabled();
 
-        // System Load Monitor Timer
         _loadMonitorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _loadMonitorTimer.Tick += OnLoadMonitorTick;
         _loadMonitorTimer.Start();
 
-        // Initial snapshot
         UpdateLoadSnapshot();
-
-        // Load profiles
+        RefreshSystemStartupEntries();
         _ = LoadInitialProfilesAsync();
     }
 
@@ -411,8 +795,301 @@ public class MainWindowViewModel : ViewModelBase
             var snap = _loadMonitor.GetCurrentSnapshot();
             CpuUsage = snap.CpuUsagePercent;
             AvailableRamMb = snap.AvailableRamMb;
+            TotalRamMb = snap.TotalRamMb;
         }
         catch { }
+    }
+
+    private void RebuildGroupOptions()
+    {
+        AvailableGroupOptions.Clear();
+        AvailableGroupOptions.Add(new GroupOption(string.Empty, "(Без папки)"));
+        foreach (var g in Groups)
+        {
+            AvailableGroupOptions.Add(new GroupOption(g.Id, g.Title));
+        }
+    }
+
+    public void RefreshGroupMemberships()
+    {
+        foreach (var g in Groups)
+        {
+            g.UpdateMembers(Nodes.Where(n => n.GroupId == g.Id));
+        }
+
+        UngroupedNodes.Clear();
+        foreach (var n in Nodes.Where(n => string.IsNullOrEmpty(n.GroupId)))
+        {
+            UngroupedNodes.Add(n);
+        }
+        NodeToAddToSelectedGroup ??= UngroupedNodes.FirstOrDefault();
+
+        UpdateGroupNodeVisibility();
+    }
+
+    private void AttachNodeHandlers(NodeViewModel vm)
+    {
+        vm.PropertyChanged += OnNodeVmPropertyChanged;
+        vm.NodeMoved += OnNodeMovedOnCanvas;
+        vm.ConfigurationChanged += (_, _) =>
+        {
+            RefreshGroupMemberships();
+            RefreshScriptSummary();
+        };
+    }
+
+    private void OnNodeMovedOnCanvas(object? sender, EventArgs e)
+    {
+        if (_isMovingGroupChildren || sender is not NodeViewModel nodeVm) return;
+
+        // Calculate center of the node card
+        var center = new Point(nodeVm.Location.X + nodeVm.Size.Width / 2.0, nodeVm.Location.Y + nodeVm.Size.Height / 2.0);
+        var containingGroup = Groups.FirstOrDefault(g => !g.IsCollapsed && g.ContainsPoint(center));
+
+        string? newGroupId = containingGroup?.Id;
+        string? curGroupId = string.IsNullOrEmpty(nodeVm.GroupId) ? null : nodeVm.GroupId;
+
+        if (curGroupId != newGroupId)
+        {
+            nodeVm.GroupId = newGroupId;
+            StatusMessage = containingGroup != null
+                ? $"Узел \"{nodeVm.Title}\" помещен в папку \"{containingGroup.Title}\""
+                : $"Узел \"{nodeVm.Title}\" вынесен из папки";
+        }
+    }
+
+    private void OnNodeVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(NodeViewModel.IsSelected) && sender is NodeViewModel nodeVm)
+        {
+            if (!_suppressSelectionSync && nodeVm.IsSelected)
+            {
+                SelectedNode = nodeVm;
+            }
+        }
+        else if (e.PropertyName == nameof(NodeViewModel.GroupId) && sender is NodeViewModel movedNode)
+        {
+            // If user selected a group via Inspector ComboBox and node is outside group bounds, move it inside
+            if (!_isMovingGroupChildren && !string.IsNullOrEmpty(movedNode.GroupId))
+            {
+                var targetGroup = Groups.FirstOrDefault(g => g.Id == movedNode.GroupId);
+                if (targetGroup != null)
+                {
+                    var center = new Point(movedNode.Location.X + movedNode.Size.Width / 2.0, movedNode.Location.Y + movedNode.Size.Height / 2.0);
+                    if (!targetGroup.ContainsPoint(center))
+                    {
+                        AssignNodeToGroup(movedNode, targetGroup);
+                    }
+                }
+            }
+            RefreshGroupMemberships();
+        }
+    }
+
+    private void AttachGroupHandlers(GroupViewModel vm)
+    {
+        vm.GroupSelected += (_, _) =>
+        {
+            if (!_suppressSelectionSync)
+            {
+                SelectedGroup = vm;
+            }
+        };
+        vm.GroupMoved += (_, delta) =>
+        {
+            _isMovingGroupChildren = true;
+            try
+            {
+                foreach (var n in Nodes.Where(n => n.GroupId == vm.Id))
+                {
+                    n.SetLocationWithoutAutoGroup(new Point(n.Location.X + delta.X, n.Location.Y + delta.Y));
+                }
+            }
+            finally
+            {
+                _isMovingGroupChildren = false;
+            }
+        };
+        vm.CollapseStateChanged += (_, _) => UpdateGroupNodeVisibility();
+        vm.AddNodeRequested += (_, _) => AddNodeIntoGroup(vm);
+        vm.FitBoundsRequested += (_, _) => FitGroupToMembers(vm);
+        vm.RunGroupRequested += async (_, _) => await RunGroupNodesAsync(vm);
+        vm.ConfigurationChanged += (_, _) =>
+        {
+            RebuildGroupOptions();
+            RefreshScriptSummary();
+        };
+    }
+
+    public void AssignNodeToGroup(NodeViewModel node, GroupViewModel group)
+    {
+        _isMovingGroupChildren = true;
+        try
+        {
+            if (group.IsCollapsed)
+            {
+                group.IsCollapsed = false;
+            }
+            int idx = group.MemberNodes.Count;
+            double targetX = group.Location.X + 25 + (idx % 2) * 265;
+            double targetY = group.Location.Y + 55 + (idx / 2) * 185;
+            node.SetLocationWithoutAutoGroup(new Point(targetX, targetY));
+            node.GroupId = group.Id;
+            RefreshGroupMemberships();
+            FitGroupToMembers(group);
+        }
+        finally
+        {
+            _isMovingGroupChildren = false;
+        }
+    }
+
+    public void RemoveNodeFromGroup(NodeViewModel? node)
+    {
+        if (node == null || string.IsNullOrEmpty(node.GroupId)) return;
+        _isMovingGroupChildren = true;
+        try
+        {
+            var oldGroup = Groups.FirstOrDefault(g => g.Id == node.GroupId);
+            node.GroupId = null;
+            node.IsVisibleOnCanvas = true;
+            if (oldGroup != null)
+            {
+                node.SetLocationWithoutAutoGroup(new Point(oldGroup.Location.X + oldGroup.Size.Width + 30, oldGroup.Location.Y));
+            }
+            RefreshGroupMemberships();
+            StatusMessage = $"Узел \"{node.Title}\" извлечен из папки.";
+        }
+        finally
+        {
+            _isMovingGroupChildren = false;
+        }
+    }
+
+    public void MoveNodeToNewGroup(NodeViewModel? node)
+    {
+        if (node == null) return;
+        var group = new NodeGroup
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Title = $"Папка: {node.Title}",
+            X = Math.Max(20, node.Location.X - 30),
+            Y = Math.Max(20, node.Location.Y - 55),
+            Width = 340,
+            Height = 250
+        };
+        var gvm = new GroupViewModel(group);
+        AttachGroupHandlers(gvm);
+        Groups.Add(gvm);
+        node.GroupId = gvm.Id;
+        RefreshGroupMemberships();
+        FitGroupToMembers(gvm);
+        SelectedGroup = gvm;
+        StatusMessage = $"Узел \"{node.Title}\" помещен в новую папку \"{gvm.Title}\".";
+    }
+
+    public void AddNodeIntoGroup(GroupViewModel group)
+    {
+        if (group.IsCollapsed)
+        {
+            group.IsCollapsed = false;
+        }
+
+        int count = group.MemberNodes.Count;
+        double x = group.Location.X + 25 + (count % 2) * 265;
+        double y = group.Location.Y + 55 + (count / 2) * 185;
+
+        var node = new StartupNode
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Title = $"Узел {Nodes.Count + 1}",
+            Type = StartupNodeType.Process,
+            GroupId = group.Id,
+            X = x,
+            Y = y,
+            OrderIndex = Nodes.Count + 1
+        };
+
+        var vm = new NodeViewModel(node);
+        AttachNodeHandlers(vm);
+        Nodes.Add(vm);
+        RefreshGroupMemberships();
+        FitGroupToMembers(group);
+        SelectedNode = vm;
+        StatusMessage = $"Добавлен узел \"{vm.Title}\" в папку \"{group.Title}\".";
+    }
+
+    public void FitGroupToMembers(GroupViewModel group)
+    {
+        var members = Nodes.Where(n => n.GroupId == group.Id).ToList();
+        if (members.Count == 0) return;
+
+        _isMovingGroupChildren = true;
+        try
+        {
+            double minX = members.Min(m => m.Location.X) - 25;
+            double minY = members.Min(m => m.Location.Y) - 52;
+            double maxX = members.Max(m => m.Location.X + m.Size.Width) + 25;
+            double maxY = members.Max(m => m.Location.Y + m.Size.Height) + 25;
+
+            group.Location = new Point(minX, minY);
+            group.Size = new Size(Math.Max(300, maxX - minX), group.IsCollapsed ? 74 : Math.Max(220, maxY - minY));
+            StatusMessage = $"Размер папки \"{group.Title}\" подогнан под {members.Count} узл.";
+        }
+        finally
+        {
+            _isMovingGroupChildren = false;
+        }
+    }
+
+    public async Task RunGroupNodesAsync(GroupViewModel group)
+    {
+        if (IsRunning) return;
+        var members = Nodes.Where(n => n.GroupId == group.Id && n.IsEnabled).OrderBy(n => n.OrderIndex).ToList();
+        if (members.Count == 0)
+        {
+            StatusMessage = $"В папке \"{group.Title}\" нет активных узлов для запуска.";
+            return;
+        }
+
+        SyncToProfile();
+        IsRunning = true;
+        StatusMessage = $"Запуск папки \"{group.Title}\" ({members.Count} узл.)...";
+
+        try
+        {
+            if (group.GroupDelayMs > 0)
+            {
+                await Task.Delay(group.GroupDelayMs);
+            }
+
+            if (group.ExecutionMode == GroupExecutionMode.Sequential)
+            {
+                foreach (var n in members)
+                {
+                    await _executionEngine.ExecuteNodeIsolatedAsync(n.Model, CurrentProfile);
+                }
+            }
+            else
+            {
+                await Task.WhenAll(members.Select(n => _executionEngine.ExecuteNodeIsolatedAsync(n.Model, CurrentProfile)));
+            }
+
+            StatusMessage = $"Папка \"{group.Title}\" успешно выполнена!";
+        }
+        finally
+        {
+            IsRunning = false;
+        }
+    }
+
+    private void UpdateGroupNodeVisibility()
+    {
+        var collapsedGroupIds = Groups.Where(g => g.IsCollapsed).Select(g => g.Id).ToHashSet();
+        foreach (var node in Nodes)
+        {
+            node.IsVisibleOnCanvas = string.IsNullOrEmpty(node.GroupId) || !collapsedGroupIds.Contains(node.GroupId!);
+        }
     }
 
     private async Task LoadInitialProfilesAsync()
@@ -429,6 +1106,7 @@ public class MainWindowViewModel : ViewModelBase
         {
             CurrentProfile = def;
         }
+        (DeleteProfileCommand as RelayCommand)?.RaiseCanExecuteChanged();
     }
 
     public void LoadGraphFromProfile(StartupProfile profile)
@@ -437,22 +1115,24 @@ public class MainWindowViewModel : ViewModelBase
         Groups.Clear();
         Connections.Clear();
 
-        // Load groups
         foreach (var g in profile.Groups)
         {
-            Groups.Add(new GroupViewModel(g));
+            var gvm = new GroupViewModel(g);
+            AttachGroupHandlers(gvm);
+            Groups.Add(gvm);
         }
+        RebuildGroupOptions();
 
-        // Load nodes
         var nodeVmMap = new Dictionary<string, NodeViewModel>();
         foreach (var n in profile.Nodes)
         {
             var vm = new NodeViewModel(n);
+            AttachNodeHandlers(vm);
             Nodes.Add(vm);
             nodeVmMap[n.Id] = vm;
         }
 
-        // Load connections
+        var usedInputPorts = new HashSet<ConnectorViewModel>();
         foreach (var c in profile.Connections)
         {
             if (nodeVmMap.TryGetValue(c.SourceNodeId, out var srcNode) &&
@@ -461,15 +1141,24 @@ public class MainWindowViewModel : ViewModelBase
                 var srcPort = srcNode.FindOutputConnector(c.SourcePort) ?? srcNode.OutputConnectors.FirstOrDefault();
                 var tgtPort = tgtNode.FindInputConnector(c.TargetPort) ?? tgtNode.InputConnectors.FirstOrDefault();
 
+                if (tgtPort != null && usedInputPorts.Contains(tgtPort) && string.Equals(c.TargetPort, "Input", StringComparison.OrdinalIgnoreCase))
+                {
+                    tgtNode.AddInputPort();
+                    tgtPort = tgtNode.InputConnectors.Last();
+                    c.TargetPort = tgtPort.PortName;
+                }
+
                 if (srcPort != null && tgtPort != null)
                 {
+                    usedInputPorts.Add(tgtPort);
                     Connections.Add(new ConnectionViewModel(c, srcPort, tgtPort));
                 }
             }
         }
 
+        RefreshGroupMemberships();
         SelectedNode = Nodes.FirstOrDefault();
-        StatusMessage = $"Загружен профиль \"{profile.Name}\" ({Nodes.Count} узлов)";
+        StatusMessage = $"Загружен профиль \"{profile.Name}\" ({Nodes.Count} узлов, {Groups.Count} папок)";
         RefreshScriptSummary();
     }
 
@@ -494,13 +1183,14 @@ public class MainWindowViewModel : ViewModelBase
         var newProf = new StartupProfile
         {
             Id = Guid.NewGuid().ToString("N"),
-            Name = $"Новый профиль {Profiles.Count + 1}",
-            Description = "Пользовательский профиль запуска",
+            Name = $"Профиль запуска {Profiles.Count + 1}",
+            Description = "Пользовательский профиль запуска и правил",
             IsDefault = false
         };
 
         Profiles.Add(newProf);
         CurrentProfile = newProf;
+        (DeleteProfileCommand as RelayCommand)?.RaiseCanExecuteChanged();
     }
 
     public void DeleteCurrentProfile()
@@ -509,13 +1199,21 @@ public class MainWindowViewModel : ViewModelBase
         var toRemove = CurrentProfile;
         Profiles.Remove(toRemove);
         CurrentProfile = Profiles.First();
+        (DeleteProfileCommand as RelayCommand)?.RaiseCanExecuteChanged();
         _ = SaveCurrentProfileAsync();
     }
 
-    public void AddNode(StartupNodeType type)
+    public void AddNode(StartupNodeType type, bool useCursorLocation = false)
     {
-        double x = 120 + (Nodes.Count * 30) % 400;
-        double y = 120 + (Nodes.Count * 25) % 300;
+        double x = useCursorLocation
+            ? LastContextMenuGraphLocation.X
+            : Math.Max(60, ViewportLocation.X + 180 + (Nodes.Count * 35) % 380);
+        double y = useCursorLocation
+            ? LastContextMenuGraphLocation.Y
+            : Math.Max(60, ViewportLocation.Y + 120 + (Nodes.Count * 30) % 280);
+
+        // Check if spawned inside an existing group
+        var targetGroup = Groups.FirstOrDefault(g => !g.IsCollapsed && g.ContainsPoint(new Point(x + 100, y + 60))) ?? SelectedGroup;
 
         var node = new StartupNode
         {
@@ -529,37 +1227,86 @@ public class MainWindowViewModel : ViewModelBase
                 StartupNodeType.Loop => "Цикл / Повтор",
                 StartupNodeType.LoadGuard => "Контроль нагрузки",
                 StartupNodeType.Gate => "Логический шлюз",
-                StartupNodeType.UserPrompt => "Запрос пользователя",
+                StartupNodeType.UserPrompt => "Запрос пользователю",
                 _ => "Новый узел"
             },
             Type = type,
+            GroupId = targetGroup?.Id,
             X = x,
             Y = y,
             OrderIndex = Nodes.Count + 1
         };
 
         var vm = new NodeViewModel(node);
+        AttachNodeHandlers(vm);
         Nodes.Add(vm);
+        RefreshGroupMemberships();
         SelectedNode = vm;
         StatusMessage = $"Добавлен узел: {vm.Title}";
     }
 
-    public void AddGroup()
+    public void DuplicateSelectedNode()
     {
+        if (SelectedNode == null) return;
+        var copy = SelectedNode.Model.Clone();
+        copy.Title = $"{SelectedNode.Title} (Копия)";
+        copy.X = SelectedNode.Location.X + 45;
+        copy.Y = SelectedNode.Location.Y + 45;
+        copy.OrderIndex = Nodes.Count + 1;
+
+        var vm = new NodeViewModel(copy);
+        AttachNodeHandlers(vm);
+        Nodes.Add(vm);
+        RefreshGroupMemberships();
+        SelectedNode = vm;
+        StatusMessage = $"Создана копия узла: {vm.Title}";
+    }
+
+    public void AddGroup(bool useCursorLocation = false)
+    {
+        double x = useCursorLocation ? LastContextMenuGraphLocation.X : Math.Max(60, ViewportLocation.X + 140);
+        double y = useCursorLocation ? LastContextMenuGraphLocation.Y : Math.Max(60, ViewportLocation.Y + 100);
+
         var group = new NodeGroup
         {
             Id = Guid.NewGuid().ToString("N"),
-            Title = $"Группа {Groups.Count + 1}",
-            X = 100,
-            Y = 100,
-            Width = 450,
-            Height = 280
+            Title = $"Папка {Groups.Count + 1}",
+            X = x,
+            Y = y,
+            Width = 540,
+            Height = 310
         };
 
         var vm = new GroupViewModel(group);
+        AttachGroupHandlers(vm);
         Groups.Add(vm);
+
+        // Automatically capture any ungrouped nodes lying inside the newly created folder rectangle
+        foreach (var n in Nodes.Where(n => string.IsNullOrEmpty(n.GroupId)))
+        {
+            var center = new Point(n.Location.X + n.Size.Width / 2.0, n.Location.Y + n.Size.Height / 2.0);
+            if (vm.ContainsPoint(center))
+            {
+                n.GroupId = vm.Id;
+            }
+        }
+
+        RefreshGroupMemberships();
         SelectedGroup = vm;
-        StatusMessage = $"Создана группа: {vm.Title}";
+        StatusMessage = $"Создана папка: {vm.Title}";
+    }
+
+    public void DisconnectAllNodeConnections(NodeViewModel? node)
+    {
+        if (node == null) return;
+        var connsToRemove = Connections.Where(c => c.Source.Node == node || c.Target.Node == node).ToList();
+        foreach (var c in connsToRemove)
+        {
+            Connections.Remove(c);
+            c.Source.IsConnected = Connections.Any(rem => rem.Source == c.Source || rem.Target == c.Source);
+            c.Target.IsConnected = Connections.Any(rem => rem.Source == c.Target || rem.Target == c.Target);
+        }
+        StatusMessage = $"Отсоединены все связи узла \"{node.Title}\".";
     }
 
     public void DeleteSelected()
@@ -567,9 +1314,9 @@ public class MainWindowViewModel : ViewModelBase
         if (SelectedNode != null)
         {
             var nodeToDelete = SelectedNode;
-            var connsToRemove = Connections.Where(c => c.Source.Node == nodeToDelete || c.Target.Node == nodeToDelete).ToList();
-            foreach (var c in connsToRemove) Connections.Remove(c);
+            DisconnectAllNodeConnections(nodeToDelete);
             Nodes.Remove(nodeToDelete);
+            RefreshGroupMemberships();
             SelectedNode = Nodes.FirstOrDefault();
             StatusMessage = $"Удален узел: {nodeToDelete.Title}";
         }
@@ -579,23 +1326,82 @@ public class MainWindowViewModel : ViewModelBase
             foreach (var n in Nodes.Where(n => n.GroupId == grpToDelete.Id))
             {
                 n.GroupId = null;
+                n.IsVisibleOnCanvas = true;
             }
             Groups.Remove(grpToDelete);
+            RefreshGroupMemberships();
             SelectedGroup = null;
-            StatusMessage = $"Удалена группа: {grpToDelete.Title}";
+            StatusMessage = $"Удалена папка: {grpToDelete.Title}";
         }
+    }
+
+    public void AutoLayoutGraph()
+    {
+        if (Nodes.Count == 0) return;
+
+        _isMovingGroupChildren = true;
+        try
+        {
+            var depth = Nodes.ToDictionary(n => n.Id, _ => 0);
+            bool changed = true;
+            int guard = 0;
+            while (changed && guard < Nodes.Count + 2)
+            {
+                changed = false;
+                guard++;
+                foreach (var conn in Connections)
+                {
+                    int srcDepth = depth.GetValueOrDefault(conn.Source.Node.Id, 0);
+                    int tgtDepth = depth.GetValueOrDefault(conn.Target.Node.Id, 0);
+                    if (srcDepth + 1 > tgtDepth)
+                    {
+                        depth[conn.Target.Node.Id] = srcDepth + 1;
+                        changed = true;
+                    }
+                }
+            }
+
+            var columns = Nodes.GroupBy(n => depth.GetValueOrDefault(n.Id, 0)).OrderBy(g => g.Key).ToList();
+            const double startX = 80;
+            const double startY = 90;
+            const double colWidth = 315;
+            const double rowHeight = 200;
+
+            int orderCounter = 1;
+            foreach (var col in columns)
+            {
+                int rowIdx = 0;
+                foreach (var node in col.OrderBy(n => n.GroupId ?? string.Empty).ThenBy(n => n.OrderIndex))
+                {
+                    node.SetLocationWithoutAutoGroup(new Point(startX + col.Key * colWidth, startY + rowIdx * rowHeight));
+                    node.OrderIndex = orderCounter++;
+                    rowIdx++;
+                }
+            }
+
+            foreach (var group in Groups)
+            {
+                FitGroupToMembers(group);
+            }
+        }
+        finally
+        {
+            _isMovingGroupChildren = false;
+        }
+
+        RefreshScriptSummary();
+        StatusMessage = "Выполнена автоматическая раскладка графа по уровням зависимостей (DAG).";
     }
 
     public bool TryConnect(ConnectorViewModel source, ConnectorViewModel target)
     {
         if (source == null || target == null || source == target) return false;
-        if (source.IsInput == target.IsInput) return false; // Must connect Output to Input
-        if (source.Node == target.Node) return false; // Avoid self-loops
+        if (source.IsInput == target.IsInput) return false;
+        if (source.Node == target.Node) return false;
 
         var outPin = !source.IsInput ? source : target;
         var inPin = source.IsInput ? source : target;
 
-        // Check if connection already exists
         bool exists = Connections.Any(c => c.Source == outPin && c.Target == inPin);
         if (exists) return false;
 
@@ -637,6 +1443,27 @@ public class MainWindowViewModel : ViewModelBase
         }
     }
 
+    public async Task RunSelectedNodeAsync()
+    {
+        if (IsRunning || SelectedNode == null) return;
+
+        SyncToProfile();
+        IsRunning = true;
+        StatusMessage = $"Тестирование узла \"{SelectedNode.Title}\"...";
+
+        try
+        {
+            var res = await _executionEngine.ExecuteNodeIsolatedAsync(SelectedNode.Model, CurrentProfile);
+            StatusMessage = res.IsSuccess
+                ? $"Узел \"{SelectedNode.Title}\" выполнен успешно ({res.DurationMilliseconds} мс)"
+                : $"Сбой узла \"{SelectedNode.Title}\": {res.Message}";
+        }
+        finally
+        {
+            IsRunning = false;
+        }
+    }
+
     public void TogglePauseResume()
     {
         if (!IsRunning) return;
@@ -662,7 +1489,88 @@ public class MainWindowViewModel : ViewModelBase
             "Тестовое уведомление: связь с Центром событий Windows успешно установлена!",
             NotificationSeverity.Success);
 
-        StatusMessage = ok ? "Тестовое уведомление доставлено в Центр событий!" : "Уведомление отправлено.";
+        StatusMessage = ok ? "Тестовое уведомление доставлено в Центр событий!" : "Уведомление отправлено в журнал.";
+    }
+
+    public void RefreshSystemStartupEntries()
+    {
+        SystemStartupEntries.Clear();
+        foreach (var item in _registryService.GetExistingStartupItems())
+        {
+            SystemStartupEntries.Add(item);
+        }
+    }
+
+    public void ImportStartupEntry(WindowsStartupEntry? entry)
+    {
+        if (entry == null) return;
+
+        var (exe, args) = ParseCommandLine(entry.Command);
+        var node = new StartupNode
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Title = entry.Name,
+            Description = $"Импортировано из {entry.Location}",
+            Type = StartupNodeType.Process,
+            ExecutablePath = exe,
+            Arguments = args,
+            X = 120 + (Nodes.Count * 35) % 400,
+            Y = 120 + (Nodes.Count * 30) % 300,
+            OrderIndex = Nodes.Count + 1
+        };
+
+        var vm = new NodeViewModel(node);
+        AttachNodeHandlers(vm);
+        Nodes.Add(vm);
+        RefreshGroupMemberships();
+        SelectedNode = vm;
+        ActiveView = "NodeGraph";
+        StatusMessage = $"Импортирован элемент автозагрузки \"{entry.Name}\" в граф правил!";
+        AddLog(LogLevel.Info, $"Импортирован узел \"{entry.Name}\" ({exe} {args}) из {entry.Location}.");
+    }
+
+    private static (string Exe, string Args) ParseCommandLine(string rawCommand)
+    {
+        if (string.IsNullOrWhiteSpace(rawCommand)) return (string.Empty, string.Empty);
+        string cmd = rawCommand.Trim();
+        if (cmd.StartsWith('"'))
+        {
+            int endQuote = cmd.IndexOf('"', 1);
+            if (endQuote > 1)
+            {
+                string exe = cmd[1..endQuote];
+                string args = cmd[(endQuote + 1)..].Trim();
+                return (exe, args);
+            }
+        }
+
+        int exeIdx = cmd.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+        if (exeIdx > 0)
+        {
+            int splitPos = exeIdx + 4;
+            string exe = cmd[..splitPos].Trim();
+            string args = cmd[splitPos..].Trim();
+            return (exe, args);
+        }
+
+        var parts = cmd.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            0 => (string.Empty, string.Empty),
+            1 => (parts[0], string.Empty),
+            _ => (parts[0], parts[1])
+        };
+    }
+
+    private void CopyLogsToClipboard()
+    {
+        try
+        {
+            var text = string.Join(Environment.NewLine, FilteredLogs.Reverse().Select(l => l.ToString()));
+            Clipboard.SetText(string.IsNullOrEmpty(text) ? "Журнал пуст" : text);
+            StatusMessage = "Журнал событий скопирован в буфер обмена.";
+        }
+        catch { }
     }
 
     private void MoveNode(NodeViewModel? node, int direction)
@@ -675,8 +1583,10 @@ public class MainWindowViewModel : ViewModelBase
             Nodes.Move(oldIdx, newIdx);
             for (int i = 0; i < Nodes.Count; i++)
             {
-                Nodes[i].Model.OrderIndex = i + 1;
+                Nodes[i].OrderIndex = i + 1;
             }
+            OnPropertyChanged(nameof(FilteredNodes));
+            RefreshScriptSummary();
         }
     }
 
@@ -694,11 +1604,7 @@ public class MainWindowViewModel : ViewModelBase
         Application.Current?.Dispatcher.Invoke(() =>
         {
             var node = Nodes.FirstOrDefault(n => n.Id == args.NodeId);
-            if (node != null)
-            {
-                node.ExecutionState = args.State;
-                node.LastError = args.Error;
-            }
+            node?.RefreshRuntimeState(args.State, args.Error);
         });
     }
 

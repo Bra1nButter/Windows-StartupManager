@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using WindowsStartupManager.Core.Models;
@@ -8,9 +9,14 @@ namespace WindowsStartupManager.UI.ViewModels;
 public class NodeViewModel : ViewModelBase
 {
     private Point _location;
+    private Size _size = new(240, 155);
     private bool _isSelected;
+    private bool _isVisibleOnCanvas = true;
 
     public StartupNode Model { get; }
+
+    public event EventHandler? ConfigurationChanged;
+    public event EventHandler? NodeMoved;
 
     public string Id => Model.Id;
 
@@ -23,6 +29,7 @@ public class NodeViewModel : ViewModelBase
             {
                 Model.Title = value;
                 OnPropertyChanged();
+                NotifyConfigChanged();
             }
         }
     }
@@ -36,6 +43,7 @@ public class NodeViewModel : ViewModelBase
             {
                 Model.Description = value;
                 OnPropertyChanged();
+                NotifyConfigChanged();
             }
         }
     }
@@ -49,10 +57,25 @@ public class NodeViewModel : ViewModelBase
             {
                 Model.Type = value;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(TypeDisplayName));
                 RebuildPorts();
+                NotifyConfigChanged();
             }
         }
     }
+
+    public string TypeDisplayName => Type switch
+    {
+        StartupNodeType.Process => "Процесс / Команда",
+        StartupNodeType.Delay => "Задержка времени",
+        StartupNodeType.Notification => "Уведомление ОС",
+        StartupNodeType.Condition => "Условие (If/Else)",
+        StartupNodeType.Loop => "Цикл / Повтор",
+        StartupNodeType.LoadGuard => "Защита нагрузки",
+        StartupNodeType.Gate => "Логический шлюз",
+        StartupNodeType.UserPrompt => "Запрос пользователю",
+        _ => Type.ToString()
+    };
 
     public bool IsEnabled
     {
@@ -63,19 +86,39 @@ public class NodeViewModel : ViewModelBase
             {
                 Model.IsEnabled = value;
                 OnPropertyChanged();
+                NotifyConfigChanged();
             }
         }
     }
 
     public string? GroupId
     {
-        get => Model.GroupId;
+        get => string.IsNullOrEmpty(Model.GroupId) ? string.Empty : Model.GroupId;
         set
         {
-            if (Model.GroupId != value)
+            string? normalized = string.IsNullOrWhiteSpace(value) ? null : value;
+            if (Model.GroupId != normalized)
             {
-                Model.GroupId = value;
+                Model.GroupId = normalized;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(HasGroup));
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public bool HasGroup => !string.IsNullOrWhiteSpace(Model.GroupId);
+
+    public int OrderIndex
+    {
+        get => Model.OrderIndex;
+        set
+        {
+            if (Model.OrderIndex != value)
+            {
+                Model.OrderIndex = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
             }
         }
     }
@@ -90,6 +133,7 @@ public class NodeViewModel : ViewModelBase
                 Model.MultiInputMode = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(MultiInputBadge));
+                NotifyConfigChanged();
             }
         }
     }
@@ -105,6 +149,28 @@ public class NodeViewModel : ViewModelBase
             {
                 Model.X = value.X;
                 Model.Y = value.Y;
+                NodeMoved?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    public void SetLocationWithoutAutoGroup(Point newLocation)
+    {
+        if (SetProperty(ref _location, newLocation, nameof(Location)))
+        {
+            Model.X = newLocation.X;
+            Model.Y = newLocation.Y;
+        }
+    }
+
+    public Size Size
+    {
+        get => _size;
+        set
+        {
+            if (value.Width > 10 && value.Height > 10)
+            {
+                SetProperty(ref _size, value);
             }
         }
     }
@@ -115,25 +181,467 @@ public class NodeViewModel : ViewModelBase
         set => SetProperty(ref _isSelected, value);
     }
 
+    public bool IsVisibleOnCanvas
+    {
+        get => _isVisibleOnCanvas;
+        set => SetProperty(ref _isVisibleOnCanvas, value);
+    }
+
+    #region Process Properties
+    public string ExecutablePath
+    {
+        get => Model.ExecutablePath;
+        set
+        {
+            if (Model.ExecutablePath != value)
+            {
+                Model.ExecutablePath = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public string Arguments
+    {
+        get => Model.Arguments;
+        set
+        {
+            if (Model.Arguments != value)
+            {
+                Model.Arguments = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public string WorkingDirectory
+    {
+        get => Model.WorkingDirectory;
+        set
+        {
+            if (Model.WorkingDirectory != value)
+            {
+                Model.WorkingDirectory = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public bool RunAsAdmin
+    {
+        get => Model.RunAsAdmin;
+        set
+        {
+            if (Model.RunAsAdmin != value)
+            {
+                Model.RunAsAdmin = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public ProcessWindowMode WindowMode
+    {
+        get => Model.WindowMode;
+        set
+        {
+            if (Model.WindowMode != value)
+            {
+                Model.WindowMode = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public bool WaitForExit
+    {
+        get => Model.WaitForExit;
+        set
+        {
+            if (Model.WaitForExit != value)
+            {
+                Model.WaitForExit = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public int TimeoutSeconds
+    {
+        get => Model.TimeoutSeconds;
+        set
+        {
+            if (Model.TimeoutSeconds != value)
+            {
+                Model.TimeoutSeconds = Math.Max(1, value);
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public int ExpectedExitCode
+    {
+        get => Model.ExpectedExitCode;
+        set
+        {
+            if (Model.ExpectedExitCode != value)
+            {
+                Model.ExpectedExitCode = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public bool FailGraphOnError
+    {
+        get => Model.FailGraphOnError;
+        set
+        {
+            if (Model.FailGraphOnError != value)
+            {
+                Model.FailGraphOnError = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+    #endregion
+
+    #region Delay Properties
+    public int DelayMilliseconds
+    {
+        get => Model.DelayMilliseconds;
+        set
+        {
+            if (Model.DelayMilliseconds != value)
+            {
+                Model.DelayMilliseconds = Math.Max(0, value);
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+    #endregion
+
+    #region Notification Properties
+    public string NotificationTitle
+    {
+        get => Model.NotificationTitle;
+        set
+        {
+            if (Model.NotificationTitle != value)
+            {
+                Model.NotificationTitle = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public string NotificationMessage
+    {
+        get => Model.NotificationMessage;
+        set
+        {
+            if (Model.NotificationMessage != value)
+            {
+                Model.NotificationMessage = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public NotificationSeverity NotificationSeverity
+    {
+        get => Model.NotificationSeverity;
+        set
+        {
+            if (Model.NotificationSeverity != value)
+            {
+                Model.NotificationSeverity = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public bool NotificationSilent
+    {
+        get => Model.NotificationSilent;
+        set
+        {
+            if (Model.NotificationSilent != value)
+            {
+                Model.NotificationSilent = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+    #endregion
+
+    #region Condition Properties
+    public ConditionType ConditionType
+    {
+        get => Model.ConditionType;
+        set
+        {
+            if (Model.ConditionType != value)
+            {
+                Model.ConditionType = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public string ConditionTarget
+    {
+        get => Model.ConditionTarget;
+        set
+        {
+            if (Model.ConditionTarget != value)
+            {
+                Model.ConditionTarget = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public string ConditionValue
+    {
+        get => Model.ConditionValue;
+        set
+        {
+            if (Model.ConditionValue != value)
+            {
+                Model.ConditionValue = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public bool InvertCondition
+    {
+        get => Model.InvertCondition;
+        set
+        {
+            if (Model.InvertCondition != value)
+            {
+                Model.InvertCondition = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+    #endregion
+
+    #region Loop Properties
+    public LoopType LoopType
+    {
+        get => Model.LoopType;
+        set
+        {
+            if (Model.LoopType != value)
+            {
+                Model.LoopType = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public int LoopMaxIterations
+    {
+        get => Model.LoopMaxIterations;
+        set
+        {
+            if (Model.LoopMaxIterations != value)
+            {
+                Model.LoopMaxIterations = Math.Max(1, value);
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public int LoopDelayMs
+    {
+        get => Model.LoopDelayMs;
+        set
+        {
+            if (Model.LoopDelayMs != value)
+            {
+                Model.LoopDelayMs = Math.Max(0, value);
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public bool LoopBreakOnSuccess
+    {
+        get => Model.LoopBreakOnSuccess;
+        set
+        {
+            if (Model.LoopBreakOnSuccess != value)
+            {
+                Model.LoopBreakOnSuccess = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+    #endregion
+
+    #region LoadGuard Properties
+    public double MaxCpuPercent
+    {
+        get => Model.MaxCpuPercent;
+        set
+        {
+            if (Math.Abs(Model.MaxCpuPercent - value) > 0.01)
+            {
+                Model.MaxCpuPercent = Math.Clamp(value, 5.0, 100.0);
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public long MinRamMb
+    {
+        get => Model.MinRamMb;
+        set
+        {
+            if (Model.MinRamMb != value)
+            {
+                Model.MinRamMb = Math.Max(0, value);
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public int CooldownWaitSeconds
+    {
+        get => Model.CooldownWaitSeconds;
+        set
+        {
+            if (Model.CooldownWaitSeconds != value)
+            {
+                Model.CooldownWaitSeconds = Math.Max(1, value);
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+    #endregion
+
+    #region Gate & Prompt Properties
+    public GateType GateType
+    {
+        get => Model.GateType;
+        set
+        {
+            if (Model.GateType != value)
+            {
+                Model.GateType = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public string PromptQuestion
+    {
+        get => Model.PromptQuestion;
+        set
+        {
+            if (Model.PromptQuestion != value)
+            {
+                Model.PromptQuestion = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public int PromptTimeoutSeconds
+    {
+        get => Model.PromptTimeoutSeconds;
+        set
+        {
+            if (Model.PromptTimeoutSeconds != value)
+            {
+                Model.PromptTimeoutSeconds = Math.Max(1, value);
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public bool PromptDefaultAccept
+    {
+        get => Model.PromptDefaultAccept;
+        set
+        {
+            if (Model.PromptDefaultAccept != value)
+            {
+                Model.PromptDefaultAccept = value;
+                OnPropertyChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+    #endregion
+
+    public string SummaryText => Type switch
+    {
+        StartupNodeType.Process => string.IsNullOrWhiteSpace(ExecutablePath)
+            ? "Команда не задана"
+            : $"{Path.GetFileName(ExecutablePath)} {Arguments}".Trim(),
+        StartupNodeType.Delay => $"Пауза: {DelayMilliseconds} мс ({DelayMilliseconds / 1000.0:F1} с)",
+        StartupNodeType.Notification => $"[{NotificationSeverity}] {NotificationTitle}",
+        StartupNodeType.Condition => $"{(InvertCondition ? "NOT " : "")}{ConditionType} {(string.IsNullOrWhiteSpace(ConditionTarget) ? ConditionValue : ConditionTarget)}".Trim(),
+        StartupNodeType.Loop => $"{LoopType}: до {LoopMaxIterations}x (шаг {LoopDelayMs} мс)",
+        StartupNodeType.LoadGuard => $"CPU ≤ {MaxCpuPercent:F0}%, RAM ≥ {MinRamMb} MB",
+        StartupNodeType.Gate => $"Логический оператор: {GateType}",
+        StartupNodeType.UserPrompt => $"{PromptQuestion} ({PromptTimeoutSeconds}с)",
+        _ => Description
+    };
+
+    #region Runtime State
     public NodeExecutionState ExecutionState
     {
         get => Model.ExecutionState;
         set
         {
-            if (Model.ExecutionState != value)
-            {
-                Model.ExecutionState = value;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(StateText));
-            }
+            Model.ExecutionState = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(StateText));
+            OnPropertyChanged(nameof(ExecutionDurationMs));
+            OnPropertyChanged(nameof(DurationBadgeText));
+            OnPropertyChanged(nameof(CurrentIteration));
         }
     }
 
     public string StateText => ExecutionState switch
     {
         NodeExecutionState.Idle => "Ожидание",
-        NodeExecutionState.WaitingDependencies => "Ждет условий",
-        NodeExecutionState.Running => "Выполняется...",
+        NodeExecutionState.WaitingDependencies => "Ждет входов",
+        NodeExecutionState.Running => CurrentIteration > 0 ? $"Цикл #{CurrentIteration}..." : "Выполняется...",
         NodeExecutionState.Succeeded => "Успешно",
         NodeExecutionState.Failed => "Ошибка",
         NodeExecutionState.Skipped => "Пропущен",
@@ -146,45 +654,58 @@ public class NodeViewModel : ViewModelBase
         get => Model.LastError;
         set
         {
-            if (Model.LastError != value)
-            {
-                Model.LastError = value;
-                OnPropertyChanged();
-            }
+            Model.LastError = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasError));
         }
     }
+
+    public bool HasError => !string.IsNullOrWhiteSpace(LastError) && ExecutionState == NodeExecutionState.Failed;
 
     public long ExecutionDurationMs
     {
         get => Model.ExecutionDurationMs;
         set
         {
-            if (Model.ExecutionDurationMs != value)
-            {
-                Model.ExecutionDurationMs = value;
-                OnPropertyChanged();
-            }
+            Model.ExecutionDurationMs = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DurationBadgeText));
         }
     }
+
+    public string DurationBadgeText => ExecutionDurationMs > 0 ? $"{ExecutionDurationMs} ms" : string.Empty;
 
     public int CurrentIteration
     {
         get => Model.CurrentIteration;
         set
         {
-            if (Model.CurrentIteration != value)
-            {
-                Model.CurrentIteration = value;
-                OnPropertyChanged();
-            }
+            Model.CurrentIteration = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(StateText));
         }
     }
+
+    public void RefreshRuntimeState(NodeExecutionState state, string? error)
+    {
+        Model.ExecutionState = state;
+        Model.LastError = error;
+        OnPropertyChanged(nameof(ExecutionState));
+        OnPropertyChanged(nameof(StateText));
+        OnPropertyChanged(nameof(LastError));
+        OnPropertyChanged(nameof(HasError));
+        OnPropertyChanged(nameof(ExecutionDurationMs));
+        OnPropertyChanged(nameof(DurationBadgeText));
+        OnPropertyChanged(nameof(CurrentIteration));
+    }
+    #endregion
 
     public ObservableCollection<ConnectorViewModel> InputConnectors { get; } = [];
     public ObservableCollection<ConnectorViewModel> OutputConnectors { get; } = [];
 
     public ICommand AddInputCommand { get; }
     public ICommand RemoveInputCommand { get; }
+    public ICommand SetDelayPresetCommand { get; }
 
     public NodeViewModel(StartupNode model)
     {
@@ -193,6 +714,13 @@ public class NodeViewModel : ViewModelBase
 
         AddInputCommand = new RelayCommand(AddInputPort);
         RemoveInputCommand = new RelayCommand(RemoveInputPort, () => InputConnectors.Count > 1);
+        SetDelayPresetCommand = new RelayCommand(p =>
+        {
+            if (p != null && int.TryParse(p.ToString(), out int ms))
+            {
+                DelayMilliseconds = ms;
+            }
+        });
 
         RebuildPorts();
     }
@@ -202,15 +730,46 @@ public class NodeViewModel : ViewModelBase
         int index = InputConnectors.Count + 1;
         string portName = $"Input_{index}";
         InputConnectors.Add(new ConnectorViewModel(this, portName, $"Вход {index}", isInput: true));
+        Model.InputPortCount = InputConnectors.Count;
         (RemoveInputCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        NotifyConfigChanged();
     }
 
     public void RemoveInputPort()
     {
         if (InputConnectors.Count > 1)
         {
-            InputConnectors.RemoveAt(InputConnectors.Count - 1);
-            (RemoveInputCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            var last = InputConnectors[^1];
+            if (!last.IsConnected)
+            {
+                InputConnectors.RemoveAt(InputConnectors.Count - 1);
+                Model.InputPortCount = InputConnectors.Count;
+                (RemoveInputCommand as RelayCommand)?.RaiseCanExecuteChanged();
+                NotifyConfigChanged();
+            }
+        }
+    }
+
+    public void EnsureInputPortExists(string portName)
+    {
+        if (string.IsNullOrWhiteSpace(portName) ||
+            InputConnectors.Any(c => string.Equals(c.PortName, portName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        if (portName.StartsWith("Input_", StringComparison.OrdinalIgnoreCase) &&
+            int.TryParse(portName["Input_".Length..], out int targetIdx))
+        {
+            while (InputConnectors.Count < targetIdx)
+            {
+                AddInputPort();
+            }
+        }
+        else
+        {
+            InputConnectors.Add(new ConnectorViewModel(this, portName, portName, isInput: true));
+            Model.InputPortCount = InputConnectors.Count;
         }
     }
 
@@ -219,10 +778,13 @@ public class NodeViewModel : ViewModelBase
         InputConnectors.Clear();
         OutputConnectors.Clear();
 
-        // Default primary input
-        InputConnectors.Add(new ConnectorViewModel(this, "Input", "Вход (Сигнал)", isInput: true));
+        InputConnectors.Add(new ConnectorViewModel(this, "Input", "Вход 1", isInput: true));
+        int count = Math.Max(1, Model.InputPortCount);
+        for (int i = 2; i <= count; i++)
+        {
+            InputConnectors.Add(new ConnectorViewModel(this, $"Input_{i}", $"Вход {i}", isInput: true));
+        }
 
-        // Output ports depend on node type
         switch (Model.Type)
         {
             case StartupNodeType.Condition:
@@ -231,19 +793,22 @@ public class NodeViewModel : ViewModelBase
                 break;
 
             case StartupNodeType.Loop:
-                OutputConnectors.Add(new ConnectorViewModel(this, "LoopBody", "Тело цикла (Итерация)", isInput: false));
-                OutputConnectors.Add(new ConnectorViewModel(this, "Completed", "Завершен (Готово)", isInput: false));
+                OutputConnectors.Add(new ConnectorViewModel(this, "LoopBody", "Тело цикла", isInput: false));
+                OutputConnectors.Add(new ConnectorViewModel(this, "Completed", "Завершен", isInput: false));
                 break;
 
             default:
-                OutputConnectors.Add(new ConnectorViewModel(this, "Output", "Выход (Готово)", isInput: false));
-                OutputConnectors.Add(new ConnectorViewModel(this, "Failure", "Сбой (Ошибка)", isInput: false));
+                OutputConnectors.Add(new ConnectorViewModel(this, "Output", "Выход (OK)", isInput: false));
+                OutputConnectors.Add(new ConnectorViewModel(this, "Failure", "Сбой (Err)", isInput: false));
                 break;
         }
+
+        (RemoveInputCommand as RelayCommand)?.RaiseCanExecuteChanged();
     }
 
     public ConnectorViewModel? FindInputConnector(string portName)
     {
+        EnsureInputPortExists(portName);
         return InputConnectors.FirstOrDefault(c => string.Equals(c.PortName, portName, StringComparison.OrdinalIgnoreCase))
             ?? InputConnectors.FirstOrDefault();
     }
@@ -252,5 +817,11 @@ public class NodeViewModel : ViewModelBase
     {
         return OutputConnectors.FirstOrDefault(c => string.Equals(c.PortName, portName, StringComparison.OrdinalIgnoreCase))
             ?? OutputConnectors.FirstOrDefault();
+    }
+
+    private void NotifyConfigChanged()
+    {
+        OnPropertyChanged(nameof(SummaryText));
+        ConfigurationChanged?.Invoke(this, EventArgs.Empty);
     }
 }

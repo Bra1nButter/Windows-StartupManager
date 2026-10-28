@@ -36,11 +36,10 @@ public class WindowsProcessRunner : IProcessRunner
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
 
-        // Expand environment variables like %USERPROFILE% or %APPDATA%
-        string expandedExe = Environment.ExpandEnvironmentVariables(executable.Trim());
+        string expandedExe = Environment.ExpandEnvironmentVariables(executable.Trim()).Trim('"');
         string expandedArgs = Environment.ExpandEnvironmentVariables(arguments ?? string.Empty);
-        string? expandedDir = string.IsNullOrWhiteSpace(workingDirectory) 
-            ? null 
+        string? expandedDir = string.IsNullOrWhiteSpace(workingDirectory)
+            ? null
             : Environment.ExpandEnvironmentVariables(workingDirectory.Trim());
 
         if (string.IsNullOrWhiteSpace(expandedDir) || !Directory.Exists(expandedDir))
@@ -51,28 +50,29 @@ public class WindowsProcessRunner : IProcessRunner
             }
         }
 
+        // Automatically wrap .ps1 scripts in powershell.exe so they can be launched reliably
+        if (expandedExe.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase))
+        {
+            expandedArgs = $"-NoProfile -ExecutionPolicy Bypass -File \"{expandedExe}\" {expandedArgs}".Trim();
+            expandedExe = "powershell.exe";
+        }
+
+        bool redirectStreams = !runAsAdmin && waitForExit && windowMode == ProcessWindowMode.Hidden;
+
         var startInfo = new ProcessStartInfo
         {
             FileName = expandedExe,
             Arguments = expandedArgs,
             WorkingDirectory = expandedDir ?? string.Empty,
-            UseShellExecute = runAsAdmin, // ShellExecute is required for 'runas' elevation
-            CreateNoWindow = windowMode == ProcessWindowMode.Hidden
+            UseShellExecute = runAsAdmin,
+            CreateNoWindow = windowMode == ProcessWindowMode.Hidden,
+            RedirectStandardOutput = redirectStreams,
+            RedirectStandardError = redirectStreams
         };
 
         if (runAsAdmin)
         {
             startInfo.Verb = "runas";
-        }
-        else
-        {
-            // If not elevated, we can redirect streams if waitForExit is requested
-            if (waitForExit && windowMode == ProcessWindowMode.Hidden)
-            {
-                startInfo.RedirectStandardOutput = true;
-                startInfo.RedirectStandardError = true;
-                startInfo.UseShellExecute = false;
-            }
         }
 
         startInfo.WindowStyle = windowMode switch
@@ -85,7 +85,7 @@ public class WindowsProcessRunner : IProcessRunner
 
         using var process = new Process { StartInfo = startInfo };
 
-        if (!runAsAdmin && waitForExit && windowMode == ProcessWindowMode.Hidden)
+        if (redirectStreams)
         {
             process.OutputDataReceived += (_, e) => { if (e.Data != null) stdout.AppendLine(e.Data); };
             process.ErrorDataReceived += (_, e) => { if (e.Data != null) stderr.AppendLine(e.Data); };
@@ -99,7 +99,7 @@ public class WindowsProcessRunner : IProcessRunner
             return new ProcessRunResult(0, "Process started in background", string.Empty, sw.ElapsedMilliseconds);
         }
 
-        if (!runAsAdmin && windowMode == ProcessWindowMode.Hidden)
+        if (redirectStreams)
         {
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
@@ -111,6 +111,11 @@ public class WindowsProcessRunner : IProcessRunner
         try
         {
             await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
+            if (redirectStreams)
+            {
+                // Ensure async output handlers flush completely
+                process.WaitForExit();
+            }
             sw.Stop();
             return new ProcessRunResult(process.ExitCode, stdout.ToString(), stderr.ToString(), sw.ElapsedMilliseconds);
         }

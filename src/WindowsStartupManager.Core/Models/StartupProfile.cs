@@ -36,7 +36,7 @@ public class StartupProfile
         var nonRootSeqNodeIds = Nodes
             .Where(n => !string.IsNullOrEmpty(n.GroupId) && seqGroupIds.Contains(n.GroupId!))
             .GroupBy(n => n.GroupId!)
-            .SelectMany(g => g.OrderBy(n => n.OrderIndex).Skip(1))
+            .SelectMany(g => g.OrderBy(n => n.OrderIndex).ThenBy(n => n.Id, StringComparer.Ordinal).Skip(1))
             .Select(n => n.Id)
             .ToHashSet();
 

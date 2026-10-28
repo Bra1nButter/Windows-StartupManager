@@ -7,178 +7,232 @@
         xmlns:vm="clr-namespace:WindowsStartupManager.UI.ViewModels"
         xmlns:models="clr-namespace:WindowsStartupManager.Core.Models;assembly=WindowsStartupManager.Core"
         mc:Ignorable="d"
-        Title="Windows Startup Manager — Менеджер запуска и правил Windows"
-        Height="850" Width="1380"
-        MinHeight="600" MinWidth="900"
+        Title="Windows Startup Manager — Интеллектуальный менеджер автозапуска и DAG-правил"
+        Height="860" Width="1420"
+        MinHeight="520" MinWidth="760"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BackgroundBrush}"
         TextElement.Foreground="{StaticResource TextPrimaryBrush}"
-        FontFamily="Segoe UI, Segoe UI Variable, Aptos, sans-serif">
+        FontFamily="Segoe UI, Aptos, sans-serif"
+        SizeChanged="MainWindow_SizeChanged"
+        PreviewKeyDown="MainWindow_PreviewKeyDown">
 
     <Window.Resources>
-        <!-- Node ItemContainer Style for Nodify -->
+        <!-- Node ItemContainer Style for Nodify: No square blue frame! Pure vector ContentPresenter -->
         <Style x:Key="NodeItemContainerStyle" TargetType="{x:Type nodify:ItemContainer}">
             <Setter Property="Location" Value="{Binding Location, Mode=TwoWay}" />
+            <Setter Property="ActualSize" Value="{Binding Size, Mode=OneWayToSource}" />
             <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+            <Setter Property="Visibility" Value="{Binding IsVisibleOnCanvas, Converter={StaticResource BoolToVis}}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="SelectedBrush" Value="Transparent" />
+            <Setter Property="HighlightBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type nodify:ItemContainer}">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <!-- Group DecoratorContainer Style for Nodify -->
         <Style x:Key="GroupDecoratorContainerStyle" TargetType="{x:Type nodify:DecoratorContainer}">
             <Setter Property="Location" Value="{Binding Location, Mode=TwoWay}" />
         </Style>
+
+        <!-- Minimap ItemContainer Style: Binds exact Location, Width, Height and Node Color -->
+        <Style x:Key="MinimapItemContainerStyle" TargetType="{x:Type nodify:MinimapItem}">
+            <Setter Property="Location" Value="{Binding Location}" />
+            <Setter Property="Width" Value="{Binding Size.Width}" />
+            <Setter Property="Height" Value="{Binding Size.Height}" />
+            <Setter Property="Visibility" Value="{Binding IsVisibleOnCanvas, Converter={StaticResource BoolToVis}}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type nodify:MinimapItem}">
+                        <Border Background="{Binding Type, Converter={StaticResource TypeToColor}}"
+                                BorderBrush="#F8FAFC"
+                                BorderThickness="4"
+                                CornerRadius="10"
+                                Opacity="0.9" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid>
         <Grid.RowDefinitions>
-            <!-- Top App Bar & HUD -->
             <RowDefinition Height="Auto" />
-            <!-- Main Content Area -->
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <!-- Bottom Status Bar -->
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ================= TOP TOOLBAR & SYSTEM HUD ================= -->
-        <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="14,10">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <!-- Brand & Profile Selector -->
-                    <ColumnDefinition Width="Auto" />
-                    <!-- Execution Controls -->
-                    <ColumnDefinition Width="Auto" />
-                    <!-- View Switcher -->
-                    <ColumnDefinition Width="*" />
-                    <!-- System Load HUD & Windows Autostart -->
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <!-- Brand & Profile -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,20,0">
-                    <Border Background="#2563EB" CornerRadius="8" Width="34" Height="34" Margin="0,0,10,0">
-                        <TextBlock Text="⚡" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <!-- ================= ROW 0: ADAPTIVE HEADER & HUD ================= -->
+        <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="14,8">
+            <DockPanel LastChildFill="True">
+                <!-- Right: Live System Telemetry & Windows Autostart -->
+                <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="#0E121B" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,4" Margin="0,2,8,2">
+                        <StackPanel Width="105">
+                            <DockPanel>
+                                <TextBlock Text="CPU" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}" />
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding CpuUsage, StringFormat='{}{0:F1}%'}" FontWeight="Bold" FontSize="11" Foreground="#60A5FA" HorizontalAlignment="Right" />
+                            </DockPanel>
+                            <ProgressBar Value="{Binding CpuUsage, Mode=OneWay}" Minimum="0" Maximum="100" Height="4" Margin="0,3,0,0" Foreground="#3B82F6" />
+                        </StackPanel>
                     </Border>
-                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                        <TextBlock Text="Startup Manager" FontWeight="Bold" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
-                        <TextBlock Text="Node &amp; Rules Engine" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+
+                    <Border Background="#0E121B" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,4" Margin="0,2,10,2">
+                        <StackPanel Width="120">
+                            <DockPanel>
+                                <TextBlock Text="RAM Своб." FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}" />
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding AvailableRamMb, StringFormat='{}{0} MB'}" FontWeight="Bold" FontSize="11" Foreground="#34D399" HorizontalAlignment="Right" />
+                            </DockPanel>
+                            <ProgressBar Value="{Binding RamUsedPercent, Mode=OneWay}" Minimum="0" Maximum="100" Height="4" Margin="0,3,0,0" Foreground="#10B981" />
+                        </StackPanel>
+                    </Border>
+
+                    <CheckBox Content="Автозапуск с ОС" IsChecked="{Binding IsWindowsStartupEnabled}" FontWeight="SemiBold" Margin="2,2,10,2" ToolTip="Регистрирует программу в HKCU\Software\Microsoft\Windows\CurrentVersion\Run" />
+                    <Button Content="🔔 Тест тоста" Command="{Binding SendTestNotificationCommand}" Style="{StaticResource ModernButton}" Margin="0,2" ToolTip="Отправить тестовое уведомление в Центр событий Windows" />
+                </WrapPanel>
+
+                <!-- Left/Center: Brand, Profile Selector & Execution Controls -->
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,16,2">
+                        <Border Background="#2563EB" CornerRadius="8" Width="32" Height="32" Margin="0,0,9,0">
+                            <TextBlock Text="⚡" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Startup Manager" FontWeight="Bold" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock Text="DAG &amp; Load Studio" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
                     </StackPanel>
 
-                    <!-- Profile Dropdown -->
-                    <TextBlock Text="Профиль:" VerticalAlignment="Center" Margin="10,0,6,0" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                    <ComboBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding CurrentProfile}" DisplayMemberPath="Name" Width="180" Height="30" VerticalContentAlignment="Center" />
-                    <Button Content="💾 Сохранить" Command="{Binding SaveProfileCommand}" Style="{StaticResource ModernButton}" Margin="6,0,0,0" ToolTip="Сохранить текущий профиль" />
-                    <Button Content="➕" Command="{Binding NewProfileCommand}" Style="{StaticResource ModernButton}" Margin="4,0,0,0" ToolTip="Создать новый профиль" />
-                </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,16,2">
+                        <ComboBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding CurrentProfile}" DisplayMemberPath="Name" Width="190" Margin="0,0,6,0" ToolTip="Активный профиль запуска" />
+                        <Button Content="💾 Сохранить" Command="{Binding SaveProfileCommand}" Style="{StaticResource ModernButton}" Margin="0,0,4,0" ToolTip="Сохранить профиль (Ctrl+S)" />
+                        <Button Content="➕" Command="{Binding NewProfileCommand}" Style="{StaticResource ModernButton}" Margin="0,0,4,0" ToolTip="Создать новый профиль" />
+                        <Button Content="🗑" Command="{Binding DeleteProfileCommand}" Style="{StaticResource ModernButton}" ToolTip="Удалить текущий профиль" />
+                    </StackPanel>
 
-                <!-- Execution Controls -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,20,0">
-                    <Button Content="▶ Запустить" Command="{Binding RunGraphCommand}" Style="{StaticResource AccentButton}" Margin="0,0,6,0" ToolTip="Выполнить весь граф запуска" />
-                    <Button Content="{Binding PauseResumeText}" Command="{Binding PauseResumeCommand}" Style="{StaticResource ModernButton}" Margin="0,0,6,0" ToolTip="Приостановить / Возобновить выполнение" />
-                    <Button Content="⏹ Стоп" Command="{Binding StopGraphCommand}" Style="{StaticResource DangerButton}" Margin="0,0,10,0" ToolTip="Прервать выполнение" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,8,2">
+                        <Button Content="▶ Запустить граф" Command="{Binding RunGraphCommand}" Style="{StaticResource AccentButton}" Margin="0,0,5,0" ToolTip="Выполнить весь граф запуска (F5)" />
+                        <Button Content="⚡ Тест узла" Command="{Binding RunSelectedNodeCommand}" Style="{StaticResource SuccessButton}" Margin="0,0,5,0" ToolTip="Изолированно протестировать выбранный узел" />
+                        <Button Content="{Binding PauseResumeText}" Command="{Binding PauseResumeCommand}" Style="{StaticResource ModernButton}" Margin="0,0,5,0" />
+                        <Button Content="⏹ Стоп" Command="{Binding StopGraphCommand}" Style="{StaticResource DangerButton}" Margin="0,0,10,0" />
 
-                    <!-- Progress Bar -->
-                    <ProgressBar Value="{Binding OverallProgress}" Minimum="0" Maximum="100" Width="100" Height="10" Margin="0,0,6,0" Foreground="#10B981" Background="#1E2230" BorderBrush="{StaticResource BorderBrush}" />
-                    <TextBlock Text="{Binding OverallProgress, StringFormat='{}{0:F0}%'}" FontSize="11" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Width="32" />
-                </StackPanel>
-
-                <!-- View Switcher -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <Border Background="#111319" CornerRadius="8" Padding="3">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton Content="🕸 Граф порядка" IsChecked="{Binding IsNodeGraphView, Mode=OneWay}" Command="{Binding SwitchViewCommand}" CommandParameter="NodeGraph" Margin="2,0" Padding="12,5" FontSize="12" FontWeight="SemiBold" Cursor="Hand" />
-                            <RadioButton Content="📋 Таблица порядка" IsChecked="{Binding IsLinearListView, Mode=OneWay}" Command="{Binding SwitchViewCommand}" CommandParameter="LinearList" Margin="2,0" Padding="12,5" FontSize="12" FontWeight="SemiBold" Cursor="Hand" />
-                            <RadioButton Content="📜 Журнал событий" IsChecked="{Binding IsLogsView, Mode=OneWay}" Command="{Binding SwitchViewCommand}" CommandParameter="Logs" Margin="2,0" Padding="12,5" FontSize="12" FontWeight="SemiBold" Cursor="Hand" />
+                        <StackPanel VerticalAlignment="Center" Width="95">
+                            <DockPanel Margin="0,0,0,2">
+                                <TextBlock Text="Прогресс" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" />
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding OverallProgress, StringFormat='{}{0:F0}%'}" FontSize="10" FontWeight="Bold" Foreground="#34D399" HorizontalAlignment="Right" />
+                            </DockPanel>
+                            <ProgressBar Value="{Binding OverallProgress, Mode=OneWay}" Minimum="0" Maximum="100" Height="6" />
                         </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- System Load HUD & Windows Autostart -->
-                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                    <!-- CPU Load Gauge -->
-                    <Border Background="#1E2230" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,8,0">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="CPU: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <TextBlock Text="{Binding CpuUsage, StringFormat='{}{0:F1}%'}" FontWeight="Bold" FontSize="12" Foreground="#3B82F6" />
-                        </StackPanel>
-                    </Border>
-
-                    <!-- RAM Gauge -->
-                    <Border Background="#1E2230" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,12,0">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="RAM: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <TextBlock Text="{Binding AvailableRamMb, StringFormat='{}{0} MB'}" FontWeight="Bold" FontSize="12" Foreground="#10B981" />
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Windows Startup Toggle -->
-                    <CheckBox Content="Запуск с Windows" IsChecked="{Binding IsWindowsStartupEnabled}" FontWeight="SemiBold" FontSize="12" Margin="0,0,10,0" ToolTip="Автоматически запускать данный менеджер при старте Windows" />
-
-                    <!-- Action Center Toast Test -->
-                    <Button Content="🔔 Тест Центр событий" Command="{Binding SendTestNotificationCommand}" Style="{StaticResource ModernButton}" ToolTip="Отправить проверочное уведомление в Центр событий Windows" />
-                </StackPanel>
-            </Grid>
+                    </StackPanel>
+                </WrapPanel>
+            </DockPanel>
         </Border>
 
-        <!-- ================= MAIN BODY ================= -->
-        <Grid Grid.Row="1">
+        <!-- ================= ROW 1: NAVIGATION BAR & PANEL TOGGLES ================= -->
+        <Border Grid.Row="1" Background="#0E121B" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,5">
+            <DockPanel LastChildFill="True">
+                <Button DockPanel.Dock="Left"
+                        Content="◧ Палитра узлов"
+                        Command="{Binding ToggleLeftPanelCommand}"
+                        Style="{StaticResource ModernButton}"
+                        Padding="10,5"
+                        Margin="0,0,10,0"
+                        ToolTip="Показать / скрыть левую панель палитры" />
+
+                <Button DockPanel.Dock="Right"
+                        Content="Инспектор свойств ◨"
+                        Command="{Binding ToggleRightPanelCommand}"
+                        Style="{StaticResource ModernButton}"
+                        Padding="10,5"
+                        Margin="10,0,0,0"
+                        ToolTip="Показать / скрыть правую панель свойств" />
+
+                <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <RadioButton Content="🕸 Граф правил (DAG)" IsChecked="{Binding IsNodeGraphView, Mode=OneWay}" Command="{Binding SwitchViewCommand}" CommandParameter="NodeGraph" Style="{StaticResource NavPillRadioButton}" Margin="2,0" />
+                    <RadioButton Content="📋 Таблица и сценарий" IsChecked="{Binding IsLinearListView, Mode=OneWay}" Command="{Binding SwitchViewCommand}" CommandParameter="LinearList" Style="{StaticResource NavPillRadioButton}" Margin="2,0" />
+                    <RadioButton Content="🚀 Автозагрузка ОС" IsChecked="{Binding IsSystemStartupView, Mode=OneWay}" Command="{Binding SwitchViewCommand}" CommandParameter="SystemStartup" Style="{StaticResource NavPillRadioButton}" Margin="2,0" />
+                    <RadioButton Content="⚙ Настройки и троттлинг" IsChecked="{Binding IsLoadSettingsView, Mode=OneWay}" Command="{Binding SwitchViewCommand}" CommandParameter="LoadSettings" Style="{StaticResource NavPillRadioButton}" Margin="2,0" />
+                    <RadioButton Content="📜 Журнал событий" IsChecked="{Binding IsLogsView, Mode=OneWay}" Command="{Binding SwitchViewCommand}" CommandParameter="Logs" Style="{StaticResource NavPillRadioButton}" Margin="2,0" />
+                </WrapPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- ================= ROW 2: MAIN WORKSPACE ================= -->
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <!-- Left: Node Palette -->
-                <ColumnDefinition Width="220" MinWidth="180" MaxWidth="300" />
                 <ColumnDefinition Width="Auto" />
-                <!-- Center: Active View (Graph / Linear / Logs) -->
-                <ColumnDefinition Width="*" MinWidth="400" />
+                <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
-                <!-- Right: Property Inspector -->
-                <ColumnDefinition Width="340" MinWidth="260" MaxWidth="500" />
             </Grid.ColumnDefinitions>
 
-            <!-- LEFT: NODE PALETTE -->
-            <Border Grid.Column="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0" Padding="12">
+            <!-- LEFT SIDEBAR: NODE PALETTE -->
+            <Border Grid.Column="0"
+                    Width="230"
+                    Visibility="{Binding IsLeftPanelVisible, Converter={StaticResource BoolToVis}}"
+                    Background="{StaticResource SurfaceBrush}"
+                    BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="0,0,1,0"
+                    Padding="12">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <TextBlock Text="ПАЛИТРА УЗЛОВ" FontWeight="Bold" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="4,0,0,10" />
+                        <TextBlock Text="ПАЛИТРА ОПЕРАЦИЙ" FontWeight="Bold" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="2,0,0,8" />
 
-                        <!-- Actions -->
-                        <TextBlock Text="Действия" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" Margin="4,6,0,6" />
-                        <Button Content="⚙ Запуск программы" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Process}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
-                        <Button Content="⏱ Задержка (Пауза)" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Delay}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
-                        <Button Content="🔔 Центр событий" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Notification}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <TextBlock Text="Исполнение и система" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBlueBrush}" Margin="2,4,0,4" />
+                        <Button Content="⚙  Запуск программы / скрипта" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Process}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <Button Content="⏱  Задержка (Пауза мс)" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Delay}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <Button Content="🔔  Уведомление в Центр событий" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Notification}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <Button Content="💬  Запрос пользователю" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.UserPrompt}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
 
-                        <!-- Logic and Flow -->
-                        <TextBlock Text="Логика и Поток" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" Margin="4,16,0,6" />
-                        <Button Content="🔀 Условие (If/Else)" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Condition}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
-                        <Button Content="🔁 Цикл / Повтор" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Loop}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
-                        <Button Content="🛡 Контроль нагрузки" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.LoadGuard}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
-                        <Button Content="⚡ Логический шлюз" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Gate}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <TextBlock Text="Логика и управление потоком" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentGreenBrush}" Margin="2,14,0,4" />
+                        <Button Content="🔀  Условие (If / Else)" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Condition}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <Button Content="🔁  Цикл / Повтор (Loop)" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Loop}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <Button Content="🛡  Контроль нагрузки (Guard)" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.LoadGuard}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <Button Content="⚡  Логический шлюз (Gate)" Command="{Binding AddNodeCommand}" CommandParameter="{x:Static models:StartupNodeType.Gate}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
 
-                        <!-- Groups and Organization -->
-                        <TextBlock Text="Организация" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" Margin="4,16,0,6" />
-                        <Button Content="🗂 Создать группу" Command="{Binding AddGroupCommand}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
-                        <Button Content="❌ Удалить элемент" Command="{Binding DeleteSelectedCommand}" Style="{StaticResource DangerButton}" HorizontalContentAlignment="Left" Margin="0,10" />
+                        <TextBlock Text="Папки и структура графа" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentPurpleBrush}" Margin="2,14,0,4" />
+                        <Button Content="📁  Создать папку (группу)" Command="{Binding AddGroupCommand}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <Button Content="📋  Дублировать узел (Ctrl+D)" Command="{Binding DuplicateSelectedNodeCommand}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <Button Content="✨  Авто-раскладка (Ctrl+L)" Command="{Binding AutoLayoutGraphCommand}" Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left" Margin="0,2" />
+                        <Button Content="❌  Удалить выбранное (Del)" Command="{Binding DeleteSelectedCommand}" Style="{StaticResource DangerButton}" HorizontalContentAlignment="Left" Margin="0,8,0,4" />
 
-                        <!-- Load Throttling Info Card -->
-                        <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,16,0,0">
+                        <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,12,0,0">
                             <StackPanel>
-                                <TextBlock Text="Контроль нагрузки" FontWeight="Bold" FontSize="11" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,0,4" />
-                                <TextBlock Text="Лимит процессов: 2" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
-                                <TextBlock Text="Порог CPU: 80%" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
-                                <TextBlock Text="Stagger: 1.0 сек" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock Text="🛡 Троттлинг профиля" FontWeight="Bold" FontSize="11" Foreground="#60A5FA" VerticalAlignment="Center" />
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding EnableLoadThrottling}" HorizontalAlignment="Right" ToolTip="Включить/выключить глобальный контроль нагрузки" />
+                                </DockPanel>
+                                <TextBlock Text="{Binding MaxConcurrentProcesses, StringFormat='• Параллельных процессов: {0}'}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                                <TextBlock Text="{Binding MaxCpuThresholdPercent, StringFormat='• Порог CPU: {0:F0}%'}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                                <TextBlock Text="{Binding MinAvailableRamMb, StringFormat='• Мин. свободная RAM: {0} MB'}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                                <TextBlock Text="{Binding StaggerDelayMilliseconds, StringFormat='• Ступенчатый шаг: {0} мс'}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                                <Button Content="⚙ Изменить лимиты..." Command="{Binding SwitchViewCommand}" CommandParameter="LoadSettings" Style="{StaticResource ModernButton}" FontSize="11" Padding="6,4" Margin="0,8,0,0" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
 
-            <GridSplitter Grid.Column="1" Width="4" Background="{StaticResource BorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" />
+            <!-- CENTER WORKSPACE -->
+            <Grid Grid.Column="1" Background="{StaticResource BackgroundBrush}">
 
-            <!-- CENTER: THREE VIEWS -->
-            <Grid Grid.Column="2" Background="{StaticResource BackgroundBrush}">
-
-                <!-- VIEW 1: NODIFY GRAPH CANVAS -->
+                <!-- VIEW 1: NODIFY DAG GRAPH CANVAS -->
                 <Grid Visibility="{Binding IsNodeGraphView, Converter={StaticResource BoolToVis}}">
                     <nodify:NodifyEditor x:Name="Editor"
                                          ItemsSource="{Binding Nodes}"
                                          Decorators="{Binding Groups}"
                                          Connections="{Binding Connections}"
+                                         ViewportLocation="{Binding ViewportLocation, Mode=TwoWay}"
+                                         ViewportZoom="{Binding ViewportZoom, Mode=TwoWay}"
                                          ItemContainerStyle="{StaticResource NodeItemContainerStyle}"
                                          DecoratorContainerStyle="{StaticResource GroupDecoratorContainerStyle}"
                                          ConnectionStartedCommand="{Binding ConnectionStartedCommand}"
@@ -186,235 +240,353 @@
                                          DisconnectConnectorCommand="{Binding DisconnectConnectorCommand}"
                                          RemoveConnectionCommand="{Binding RemoveConnectionCommand}"
                                          PendingConnection="{Binding PendingConnection}"
-                                         GridCellSize="20">
+                                         TextOptions.TextFormattingMode="Ideal"
+                                         TextOptions.TextRenderingMode="Auto"
+                                         RenderOptions.ClearTypeHint="Enabled"
+                                         PreviewMouseRightButtonDown="Editor_PreviewMouseRightButtonDown"
+                                         GridCellSize="22">
 
-                        <!-- CONNECTIONS TEMPLATE -->
+                        <!-- RIGHT-CLICK CONTEXT MENU ON CANVAS -->
+                        <nodify:NodifyEditor.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="➕ Добавить узел здесь">
+                                    <MenuItem Header="⚙ Запуск программы (Process)" Command="{Binding AddNodeAtCursorCommand}" CommandParameter="{x:Static models:StartupNodeType.Process}" />
+                                    <MenuItem Header="⏱ Задержка / Пауза (Delay)" Command="{Binding AddNodeAtCursorCommand}" CommandParameter="{x:Static models:StartupNodeType.Delay}" />
+                                    <MenuItem Header="🔔 Уведомление Windows (Notification)" Command="{Binding AddNodeAtCursorCommand}" CommandParameter="{x:Static models:StartupNodeType.Notification}" />
+                                    <Separator />
+                                    <MenuItem Header="🔀 Логическое условие (Condition)" Command="{Binding AddNodeAtCursorCommand}" CommandParameter="{x:Static models:StartupNodeType.Condition}" />
+                                    <MenuItem Header="🔁 Цикл / Повтор (Loop)" Command="{Binding AddNodeAtCursorCommand}" CommandParameter="{x:Static models:StartupNodeType.Loop}" />
+                                    <MenuItem Header="🛡 Контроль нагрузки (LoadGuard)" Command="{Binding AddNodeAtCursorCommand}" CommandParameter="{x:Static models:StartupNodeType.LoadGuard}" />
+                                    <MenuItem Header="⚡ Логический шлюз (Gate)" Command="{Binding AddNodeAtCursorCommand}" CommandParameter="{x:Static models:StartupNodeType.Gate}" />
+                                    <MenuItem Header="💬 Запрос пользователю (UserPrompt)" Command="{Binding AddNodeAtCursorCommand}" CommandParameter="{x:Static models:StartupNodeType.UserPrompt}" />
+                                </MenuItem>
+                                <MenuItem Header="📁 Создать папку (группу) здесь" Command="{Binding AddGroupAtCursorCommand}" />
+                                <Separator />
+                                <MenuItem Header="⚡ Протестировать выбранный узел" Command="{Binding RunSelectedNodeCommand}" />
+                                <MenuItem Header="📋 Дублировать выбранный узел (Ctrl+D)" Command="{Binding DuplicateSelectedNodeCommand}" />
+                                <MenuItem Header="📁 Поместить выбранный узел в новую папку" Command="{Binding MoveNodeToNewGroupCommand}" />
+                                <MenuItem Header="🔓 Извлечь выбранный узел из папки" Command="{Binding RemoveNodeFromGroupCommand}" />
+                                <MenuItem Header="🔌 Отсоединить связи выбранного узла" Command="{Binding DisconnectNodeConnectionsCommand}" />
+                                <MenuItem Header="❌ Удалить выбранный элемент (Del)" Command="{Binding DeleteSelectedCommand}" />
+                                <Separator />
+                                <MenuItem Header="✨ Авто-раскладка графа (DAG) (Ctrl+L)" Command="{Binding AutoLayoutGraphCommand}" />
+                                <MenuItem Header="🎯 Сбросить масштаб (100%)" Command="{Binding ResetViewportCommand}" />
+                                <MenuItem Header="🗺 Показать / скрыть миникарту" Command="{Binding ToggleMinimapCommand}" />
+                                <Separator />
+                                <MenuItem Header="▶ Запустить весь граф профиля (F5)" Command="{Binding RunGraphCommand}" />
+                                <MenuItem Header="💾 Сохранить профиль (Ctrl+S)" Command="{Binding SaveProfileCommand}" />
+                            </ContextMenu>
+                        </nodify:NodifyEditor.ContextMenu>
+
+                        <!-- CONNECTIONS -->
                         <nodify:NodifyEditor.ConnectionTemplate>
                             <DataTemplate DataType="{x:Type vm:ConnectionViewModel}">
                                 <nodify:CircuitConnection Source="{Binding Source.Anchor}"
-                                                         Target="{Binding Target.Anchor}"
-                                                         Stroke="#3B82F6"
-                                                         StrokeThickness="2" />
+                                                          Target="{Binding Target.Anchor}"
+                                                          Stroke="#3B82F6"
+                                                          StrokeThickness="2.5" />
                             </DataTemplate>
                         </nodify:NodifyEditor.ConnectionTemplate>
 
-                        <!-- PENDING CONNECTION TEMPLATE (DRAG PREVIEW) -->
+                        <!-- PENDING CONNECTION -->
                         <nodify:NodifyEditor.PendingConnectionTemplate>
                             <DataTemplate DataType="{x:Type vm:PendingConnectionViewModel}">
                                 <nodify:PendingConnection SourceAnchor="{Binding Source.Anchor}"
                                                           IsVisible="{Binding IsVisible}"
                                                           Stroke="#60A5FA"
-                                                          StrokeThickness="2"
-                                                          StrokeDashArray="3 3" />
+                                                          StrokeThickness="2.5"
+                                                          StrokeDashArray="4 2" />
                             </DataTemplate>
                         </nodify:NodifyEditor.PendingConnectionTemplate>
 
-                        <!-- GROUP DECORATOR TEMPLATE (COLLAPSIBLE GROUPS) -->
+                        <!-- SMART FOLDER / GROUP DECORATOR -->
                         <nodify:NodifyEditor.DecoratorTemplate>
                             <DataTemplate DataType="{x:Type vm:GroupViewModel}">
-                                <nodify:GroupingNode Header="{Binding Title}"
+                                <nodify:GroupingNode Header="{Binding}"
                                                      ActualSize="{Binding Size, Mode=TwoWay}"
                                                      MovementMode="Group"
-                                                     Background="#141E3A"
-                                                     BorderBrush="#2563EB"
+                                                     Background="{Binding ColorHex, Converter={StaticResource HexToBrush}, ConverterParameter=32}"
+                                                     BorderBrush="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
                                                      BorderThickness="2">
                                     <nodify:GroupingNode.HeaderTemplate>
-                                        <DataTemplate>
-                                            <Border Background="#2563EB" Padding="8,4" CornerRadius="4,4,0,0">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="{Binding}" FontWeight="Bold" FontSize="12" Foreground="White" />
-                                                    <Button Grid.Column="1" Content="{Binding DataContext.CollapseIcon, RelativeSource={RelativeSource AncestorType=nodify:GroupingNode}}" 
-                                                            Command="{Binding DataContext.ToggleCollapseCommand, RelativeSource={RelativeSource AncestorType=nodify:GroupingNode}}"
-                                                            Width="20" Height="20" Background="Transparent" Foreground="White" BorderThickness="0" Cursor="Hand" />
-                                                </Grid>
-                                            </Border>
+                                        <DataTemplate DataType="{x:Type vm:GroupViewModel}">
+                                            <StackPanel>
+                                                <Border Background="{Binding ColorHex, Converter={StaticResource HexToBrush}}" Padding="10,6" CornerRadius="4,4,0,0">
+                                                    <DockPanel>
+                                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                            <Border Background="#33000000" CornerRadius="4" Padding="6,2" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding MemberCountText, Mode=OneWay}" FontSize="10" Foreground="White" FontWeight="Bold" />
+                                                            </Border>
+                                                            <Border Background="#33000000" CornerRadius="4" Padding="6,2" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding ModeBadgeText, Mode=OneWay}" FontSize="10" Foreground="#E2E8F0" FontWeight="SemiBold" />
+                                                            </Border>
+                                                            <Button Content="+ Узел"
+                                                                    Command="{Binding AddNodeToGroupCommand}"
+                                                                    Padding="6,2" Height="22" FontSize="10" FontWeight="Bold"
+                                                                    Background="#33000000" Foreground="White" BorderThickness="0"
+                                                                    Margin="0,0,4,0" Cursor="Hand" ToolTip="Добавить новый узел сразу внутрь этой папки" />
+                                                            <Button Content="▶"
+                                                                    Command="{Binding RunGroupNodesCommand}"
+                                                                    Width="22" Height="22" FontSize="10"
+                                                                    Background="#33000000" Foreground="#6EE7B7" BorderThickness="0"
+                                                                    Margin="0,0,4,0" Cursor="Hand" ToolTip="Запустить все активные узлы этой папки" />
+                                                            <Button Content="📐"
+                                                                    Command="{Binding FitGroupBoundsCommand}"
+                                                                    Width="22" Height="22" FontSize="10"
+                                                                    Background="#33000000" Foreground="White" BorderThickness="0"
+                                                                    Margin="0,0,4,0" Cursor="Hand" ToolTip="Подогнать границы папки под вложенные узлы" />
+                                                            <Button Content="⚙"
+                                                                    Command="{Binding SelectGroupCommand}"
+                                                                    Width="22" Height="22" FontSize="11"
+                                                                    Background="#33000000" Foreground="White" BorderThickness="0"
+                                                                    Margin="0,0,4,0" Cursor="Hand" ToolTip="Настроить папку в инспекторе" />
+                                                            <Button Content="{Binding CollapseIcon, Mode=OneWay}"
+                                                                    Command="{Binding ToggleCollapseCommand}"
+                                                                    Width="22" Height="22" FontSize="10"
+                                                                    Background="#33000000" Foreground="White" BorderThickness="0"
+                                                                    Cursor="Hand" ToolTip="Свернуть / Развернуть папку" />
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <CheckBox IsChecked="{Binding IsEnabled}" Margin="0,0,6,0" ToolTip="Включить / Отключить всю папку" />
+                                                            <TextBlock Text="📁 " FontSize="13" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="12.5" Foreground="White" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                </Border>
+                                                <!-- Collapsed Folder Summary Bar -->
+                                                <Border Background="#CC0E121B" Padding="10,5"
+                                                        Visibility="{Binding IsCollapsed, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="{Binding CollapsedSummaryText, Mode=OneWay}" FontSize="11" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis" />
+                                                </Border>
+                                            </StackPanel>
                                         </DataTemplate>
                                     </nodify:GroupingNode.HeaderTemplate>
                                 </nodify:GroupingNode>
                             </DataTemplate>
                         </nodify:NodifyEditor.DecoratorTemplate>
 
-                        <!-- NODE ITEM TEMPLATE -->
+                        <!-- VECTOR-CRISP NODE CARD TEMPLATE (No Bitmap Effect -> 0% Blur at any zoom, Matching Rounded Selection Ring!) -->
                         <nodify:NodifyEditor.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:NodeViewModel}">
-                                <Border Background="{StaticResource SurfaceBrush}"
-                                        BorderBrush="{Binding ExecutionState, Converter={StaticResource StateToBrush}}"
-                                        BorderThickness="2"
-                                        CornerRadius="8"
-                                        MinWidth="200"
-                                        MaxWidth="280">
-                                    <Border.Effect>
-                                        <DropShadowEffect BlurRadius="12" ShadowDepth="2" Direction="270" Opacity="0.3" Color="Black" />
-                                    </Border.Effect>
+                                <Grid>
+                                    <!-- Outer Selection Ring with exact matching rounded corners -->
+                                    <Border CornerRadius="12"
+                                            Margin="-3"
+                                            BorderBrush="#60A5FA"
+                                            BorderThickness="2.5"
+                                            Background="Transparent"
+                                            IsHitTestVisible="False"
+                                            Visibility="{Binding IsSelected, Converter={StaticResource BoolToVis}}" />
 
-                                    <Grid Margin="0,0,0,6">
-                                        <Grid.RowDefinitions>
-                                            <!-- Node Header -->
-                                            <RowDefinition Height="Auto" />
-                                            <!-- Node Status & Multi-Input Info -->
-                                            <RowDefinition Height="Auto" />
-                                            <!-- Connectors Area -->
-                                            <RowDefinition Height="Auto" />
-                                            <!-- Description/Summary -->
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
+                                    <Border Background="{StaticResource SurfaceBrush}"
+                                            BorderBrush="{Binding ExecutionState, Converter={StaticResource StateToBrush}}"
+                                            BorderThickness="2"
+                                            CornerRadius="10"
+                                            MinWidth="225"
+                                            MaxWidth="285">
+                                        <!-- Node Context Menu (Right-click on Node) -->
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="⚡ Протестировать этот узел"
+                                                          Command="{Binding DataContext.RunSelectedNodeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          CommandParameter="{Binding}" />
+                                                <MenuItem Header="📋 Дублировать узел"
+                                                          Command="{Binding DataContext.DuplicateSelectedNodeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          CommandParameter="{Binding}" />
+                                                <MenuItem Header="➕ Добавить входной порт (+ вход)"
+                                                          Command="{Binding AddInputCommand}" />
+                                                <Separator />
+                                                <MenuItem Header="📁 Поместить в новую папку"
+                                                          Command="{Binding DataContext.MoveNodeToNewGroupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          CommandParameter="{Binding}" />
+                                                <MenuItem Header="🔓 Извлечь из папки"
+                                                          Command="{Binding DataContext.RemoveNodeFromGroupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          CommandParameter="{Binding}"
+                                                          IsEnabled="{Binding HasGroup}" />
+                                                <MenuItem Header="🔌 Отсоединить все связи"
+                                                          Command="{Binding DataContext.DisconnectNodeConnectionsCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          CommandParameter="{Binding}" />
+                                                <Separator />
+                                                <MenuItem Header="❌ Удалить узел"
+                                                          Command="{Binding DataContext.DeleteSelectedCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          CommandParameter="{Binding}" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
 
-                                        <!-- Header -->
-                                        <Border Grid.Row="0" Background="{Binding Type, Converter={StaticResource TypeToColor}}" CornerRadius="6,6,0,0" Padding="8,6">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="{Binding Type, Converter={StaticResource TypeToIcon}}" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="Bold" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                <CheckBox Grid.Column="2" IsChecked="{Binding IsEnabled}" VerticalAlignment="Center" ToolTip="Включить / Отключить узел" />
-                                            </Grid>
-                                        </Border>
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
 
-                                        <!-- Status & Multi-Input Badge -->
-                                        <StackPanel Grid.Row="1" Margin="8,4,8,2">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <Border Background="#1E2230" CornerRadius="4" Padding="5,2" HorizontalAlignment="Left">
-                                                    <TextBlock Text="{Binding MultiInputBadge}" FontSize="10" Foreground="#60A5FA" FontWeight="SemiBold" />
+                                            <!-- Row 0: Node Header -->
+                                            <Border Grid.Row="0" Background="{Binding Type, Converter={StaticResource TypeToColor}}" CornerRadius="8,8,0,0" Padding="10,6">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Type, Converter={StaticResource TypeToIcon}}" FontSize="15" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding TypeDisplayName, Mode=OneWay}" FontSize="9.5" Foreground="#E2E8F0" Opacity="0.9" />
+                                                    </StackPanel>
+                                                    <CheckBox Grid.Column="2" IsChecked="{Binding IsEnabled}" VerticalAlignment="Center" ToolTip="Активность узла" />
+                                                </Grid>
+                                            </Border>
+
+                                            <!-- Row 1: Badges (Multi-Input, Execution State, Duration) -->
+                                            <DockPanel Grid.Row="1" Margin="8,5,8,2">
+                                                <Border Background="#0E121B" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="5,2" HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding MultiInputBadge, Mode=OneWay}" FontSize="9.5" Foreground="#60A5FA" FontWeight="SemiBold" />
                                                 </Border>
-                                                <TextBlock Grid.Column="1" Text="{Binding StateText}" FontSize="10" FontWeight="Bold" Foreground="{Binding ExecutionState, Converter={StaticResource StateToBrush}}" VerticalAlignment="Center" />
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DurationBadgeText, Mode=OneWay}" FontSize="9.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding StateText, Mode=OneWay}" FontSize="10" FontWeight="Bold" Foreground="{Binding ExecutionState, Converter={StaticResource StateToBrush}}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </DockPanel>
+
+                                            <!-- Row 2: Connectors (Inputs & Outputs) -->
+                                            <Grid Grid.Row="2" Margin="4,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0">
+                                                    <ItemsControl ItemsSource="{Binding InputConnectors}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate DataType="{x:Type vm:ConnectorViewModel}">
+                                                                <nodify:NodeInput Header="{Binding Title}"
+                                                                                  Anchor="{Binding Anchor, Mode=OneWayToSource}"
+                                                                                  IsConnected="{Binding IsConnected}"
+                                                                                  Margin="0,2" />
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <StackPanel Orientation="Horizontal" Margin="6,3,0,0">
+                                                        <Button Content="+ вход" Command="{Binding AddInputCommand}" Style="{StaticResource ModernButton}" FontSize="9.5" Padding="5,2" Margin="0,0,4,0" ToolTip="Добавить входной порт" />
+                                                        <Button Content="-" Command="{Binding RemoveInputCommand}" Style="{StaticResource ModernButton}" FontSize="9.5" Padding="6,2" ToolTip="Удалить последний неиспользуемый входной порт" />
+                                                    </StackPanel>
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Column="1">
+                                                    <ItemsControl ItemsSource="{Binding OutputConnectors}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate DataType="{x:Type vm:ConnectorViewModel}">
+                                                                <nodify:NodeOutput Header="{Binding Title}"
+                                                                                   Anchor="{Binding Anchor, Mode=OneWayToSource}"
+                                                                                   IsConnected="{Binding IsConnected}"
+                                                                                   Margin="0,2" />
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </StackPanel>
                                             </Grid>
-                                        </StackPanel>
 
-                                        <!-- Connectors Area -->
-                                        <Grid Grid.Row="2" Margin="4,4">
-                                            <Grid.ColumnDefinitions>
-                                                <!-- Input Pins (Left) -->
-                                                <ColumnDefinition Width="*" />
-                                                <!-- Output Pins (Right) -->
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-
-                                            <!-- INPUT PINS (MULTIPLE INPUTS SUPPORT) -->
-                                            <StackPanel Grid.Column="0">
-                                                <ItemsControl ItemsSource="{Binding InputConnectors}">
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate DataType="{x:Type vm:ConnectorViewModel}">
-                                                            <nodify:NodeInput Header="{Binding Title}"
-                                                                              Anchor="{Binding Anchor, Mode=OneWayToSource}"
-                                                                              IsConnected="{Binding IsConnected}"
-                                                                              Margin="0,2" />
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
-                                                <!-- Quick Add Input Pin Button for Multi-Input rules -->
-                                                <Button Content="+ вход" Command="{Binding AddInputCommand}" Style="{StaticResource ModernButton}" FontSize="9" Padding="4,2" HorizontalAlignment="Left" Margin="4,2,0,0" ToolTip="Добавить дополнительный входной пин для условий" />
-                                            </StackPanel>
-
-                                            <!-- OUTPUT PINS -->
-                                            <StackPanel Grid.Column="1">
-                                                <ItemsControl ItemsSource="{Binding OutputConnectors}">
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate DataType="{x:Type vm:ConnectorViewModel}">
-                                                            <nodify:NodeOutput Header="{Binding Title}"
-                                                                               Anchor="{Binding Anchor, Mode=OneWayToSource}"
-                                                                               IsConnected="{Binding IsConnected}"
-                                                                               Margin="0,2" />
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
+                                            <!-- Row 3: Live Parameter Summary & Error Banner -->
+                                            <StackPanel Grid.Row="3" Margin="8,3,8,0">
+                                                <Border Background="#0E121B" CornerRadius="5" Padding="7,4">
+                                                    <TextBlock Text="{Binding SummaryText, Mode=OneWay}" FontSize="10.5" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis" ToolTip="{Binding SummaryText, Mode=OneWay}" />
+                                                </Border>
+                                                <Border Background="#450A0A" BorderBrush="#EF4444" BorderThickness="1" CornerRadius="4" Padding="6,3" Margin="0,4,0,0"
+                                                        Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="{Binding LastError, Mode=OneWay}" FontSize="9.5" Foreground="#FCA5A5" TextTrimming="CharacterEllipsis" ToolTip="{Binding LastError, Mode=OneWay}" />
+                                                </Border>
                                             </StackPanel>
                                         </Grid>
-
-                                        <!-- Description -->
-                                        <TextBlock Grid.Row="3" Text="{Binding Description}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="8,2,8,2" TextTrimming="CharacterEllipsis" MaxHeight="32" />
-                                    </Grid>
-                                </Border>
+                                    </Border>
+                                </Grid>
                             </DataTemplate>
                         </nodify:NodifyEditor.ItemTemplate>
                     </nodify:NodifyEditor>
 
-                    <!-- Minimap in bottom right -->
-                    <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16" Background="#111319" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Width="180" Height="120">
+                    <!-- FLOATING CANVAS HUD TOOLBAR (Top-Left on Graph) -->
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14"
+                            Background="#D9121620" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="6,4">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="➖" Command="{Binding ZoomOutCommand}" Style="{StaticResource ModernButton}" Padding="7,3" ToolTip="Отдалить холст" />
+                            <TextBlock Text="{Binding ZoomPercentText, Mode=OneWay}" Width="44" TextAlignment="Center" VerticalAlignment="Center" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                            <Button Content="➕" Command="{Binding ZoomInCommand}" Style="{StaticResource ModernButton}" Padding="7,3" Margin="0,0,6,0" ToolTip="Приблизить холст" />
+                            <Button Content="🎯 Сброс вида" Command="{Binding ResetViewportCommand}" Style="{StaticResource ModernButton}" Padding="8,3" Margin="0,0,6,0" ToolTip="Вернуть масштаб 100% в начало координат" />
+                            <Button Content="✨ Авто-раскладка DAG" Command="{Binding AutoLayoutGraphCommand}" Style="{StaticResource ModernButton}" Padding="8,3" Margin="0,0,6,0" ToolTip="Выровнять узлы по слоям зависимостей (Ctrl+L)" />
+                            <Button Content="🗺 Миникарта" Command="{Binding ToggleMinimapCommand}" Style="{StaticResource ModernButton}" Padding="8,3" ToolTip="Показать / скрыть миникарту" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- FIXED MINIMAP (Bottom-Right on Graph with exact node locations & sizes!) -->
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16"
+                            Visibility="{Binding IsMinimapVisible, Converter={StaticResource BoolToVis}}"
+                            Background="#F20E121B" BorderBrush="{StaticResource BorderLightBrush}" BorderThickness="1" CornerRadius="8" Width="210" Height="140" Padding="2">
                         <nodify:Minimap ItemsSource="{Binding Nodes}"
-                                        ViewportLocation="{Binding ViewportLocation, ElementName=Editor}"
-                                        ViewportSize="{Binding ViewportSize, ElementName=Editor}" />
+                                        ItemContainerStyle="{StaticResource MinimapItemContainerStyle}"
+                                        ViewportLocation="{Binding ViewportLocation, ElementName=Editor, Mode=TwoWay}"
+                                        ViewportSize="{Binding ViewportSize, ElementName=Editor, Mode=OneWay}" />
                     </Border>
                 </Grid>
 
-                <!-- VIEW 2: LINEAR STRING / TABLE VIEW ("Обычный строковый вариант отображения") -->
+                <!-- VIEW 2: LINEAR TABLE & TEXT SCENARIO -->
                 <Grid Visibility="{Binding IsLinearListView, Converter={StaticResource BoolToVis}}" Margin="16">
-                    <TabControl Background="Transparent" BorderThickness="0">
-                        <!-- Tab 1: Таблица порядка -->
-                        <TabItem Header="📋 Таблица порядка" FontSize="12" FontWeight="SemiBold">
-                            <Grid Margin="0,10,0,0">
+                    <TabControl>
+                        <TabItem Header="📋 Интерактивная таблица порядка">
+                            <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
 
-                                <!-- Filter Bar & Reorder Toolbar -->
-                                <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="🔍 Фильтр:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource TextSecondaryBrush}" />
-                                        <TextBox Grid.Column="1" Text="{Binding SearchFilter, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" Height="28" />
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="10,0,0,0">
-                                            <Button Content="⬆ Выше" Command="{Binding MoveNodeUpCommand}" CommandParameter="{Binding SelectedNode}" Style="{StaticResource ModernButton}" Margin="0,0,6,0" />
-                                            <Button Content="⬇ Ниже" Command="{Binding MoveNodeDownCommand}" CommandParameter="{Binding SelectedNode}" Style="{StaticResource ModernButton}" />
+                                <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="10,0,0,0">
+                                            <Button Content="⬆ Выше" Command="{Binding MoveNodeUpCommand}" Style="{StaticResource ModernButton}" Margin="0,0,6,0" />
+                                            <Button Content="⬇ Ниже" Command="{Binding MoveNodeDownCommand}" Style="{StaticResource ModernButton}" Margin="0,0,6,0" />
+                                            <Button Content="⚡ Тест узла" Command="{Binding RunSelectedNodeCommand}" Style="{StaticResource SuccessButton}" />
                                         </StackPanel>
-                                    </Grid>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="🔍 Быстрый фильтр:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBox Text="{Binding SearchFilter, UpdateSourceTrigger=PropertyChanged}" Width="320" />
+                                        </StackPanel>
+                                    </DockPanel>
                                 </Border>
 
-                                <!-- Sequence DataGrid -->
                                 <DataGrid Grid.Row="1"
                                           ItemsSource="{Binding FilteredNodes}"
-                                          SelectedItem="{Binding SelectedNode}"
+                                          SelectedItem="{Binding SelectedNode, Mode=TwoWay}"
                                           AutoGenerateColumns="False"
                                           CanUserAddRows="False"
                                           CanUserDeleteRows="False"
-                                          IsReadOnly="False"
                                           Background="{StaticResource SurfaceBrush}"
                                           BorderBrush="{StaticResource BorderBrush}"
-                                          Foreground="{StaticResource TextPrimaryBrush}"
-                                          RowBackground="{StaticResource SurfaceBrush}"
-                                          AlternatingRowBackground="{StaticResource SurfaceAltBrush}"
+                                          BorderThickness="1"
                                           GridLinesVisibility="Horizontal"
                                           HorizontalGridLinesBrush="{StaticResource BorderBrush}"
                                           HeadersVisibility="Column"
                                           RowHeaderWidth="0">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="№" Binding="{Binding Model.OrderIndex}" Width="40" IsReadOnly="True" />
-                                        <DataGridCheckBoxColumn Header="Вкл" Binding="{Binding IsEnabled}" Width="40" />
-                                        <DataGridTextColumn Header="Название" Binding="{Binding Title}" Width="180" />
-                                        <DataGridTextColumn Header="Тип" Binding="{Binding Type}" Width="110" IsReadOnly="True" />
-                                        <DataGridTextColumn Header="Команда / Цель" Binding="{Binding Model.ExecutablePath}" Width="*" />
-                                        <DataGridTextColumn Header="Многовходовой режим" Binding="{Binding MultiInputBadge}" Width="130" IsReadOnly="True" />
-                                        <DataGridTextColumn Header="Статус" Binding="{Binding StateText}" Width="110" IsReadOnly="True" />
-                                        <DataGridTextColumn Header="Время (ms)" Binding="{Binding ExecutionDurationMs}" Width="80" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="№" Binding="{Binding OrderIndex}" Width="45" IsReadOnly="True" />
+                                        <DataGridCheckBoxColumn Header="Вкл" Binding="{Binding IsEnabled, UpdateSourceTrigger=PropertyChanged}" Width="48" />
+                                        <DataGridTextColumn Header="Название узла" Binding="{Binding Title, UpdateSourceTrigger=PropertyChanged}" Width="190" />
+                                        <DataGridTextColumn Header="Тип операции" Binding="{Binding TypeDisplayName, Mode=OneWay}" Width="140" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="Параметры / Команда" Binding="{Binding SummaryText, Mode=OneWay}" Width="*" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="Режим входов" Binding="{Binding MultiInputBadge, Mode=OneWay}" Width="125" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="Статус" Binding="{Binding StateText, Mode=OneWay}" Width="110" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="Время (мс)" Binding="{Binding ExecutionDurationMs, Mode=OneWay}" Width="85" IsReadOnly="True" />
                                     </DataGrid.Columns>
                                 </DataGrid>
                             </Grid>
                         </TabItem>
 
-                        <!-- Tab 2: Текстовый сценарий запуска (Строковое представление) -->
-                        <TabItem Header="📝 Текстовый сценарий (Строковый вид)" FontSize="12" FontWeight="SemiBold">
-                            <Border Background="#0C0E14" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Margin="0,10,0,0" Padding="12">
+                        <TabItem Header="📝 Текстовый сценарий (Полный листинг)">
+                            <Border Background="#0E121B" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
                                 <TextBox Text="{Binding ScriptSummaryText, Mode=OneWay}"
                                          IsReadOnly="True"
                                          Background="Transparent"
                                          Foreground="{StaticResource TextPrimaryBrush}"
                                          BorderThickness="0"
-                                         FontFamily="Consolas, Cascadia Code, monospace"
+                                         FontFamily="Cascadia Code, Consolas, monospace"
                                          FontSize="12"
                                          AcceptsReturn="True"
                                          TextWrapping="Wrap"
@@ -424,25 +596,140 @@
                     </TabControl>
                 </Grid>
 
-                <!-- VIEW 3: EXECUTION LOGS -->
+                <!-- VIEW 3: WINDOWS SYSTEM STARTUP SCANNER & IMPORT -->
+                <Grid Visibility="{Binding IsSystemStartupView, Converter={StaticResource BoolToVis}}" Margin="16">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="🔄 Обновить список реестра" Command="{Binding RefreshSystemStartupCommand}" Style="{StaticResource ModernButton}" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="🚀 Существующий автозапуск Windows (HKCU, HKLM, Startup Folder):" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" Margin="0,0,14,0" />
+                                <TextBox Text="{Binding StartupSearchFilter, UpdateSourceTrigger=PropertyChanged}" Width="240" ToolTip="Фильтр по названию или пути" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <DataGrid Grid.Row="1"
+                              ItemsSource="{Binding FilteredSystemStartupEntries}"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False"
+                              IsReadOnly="True"
+                              Background="{StaticResource SurfaceBrush}"
+                              BorderBrush="{StaticResource BorderBrush}"
+                              BorderThickness="1"
+                              GridLinesVisibility="Horizontal"
+                              HorizontalGridLinesBrush="{StaticResource BorderBrush}"
+                              HeadersVisibility="Column"
+                              RowHeaderWidth="0">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Имя записи" Binding="{Binding Name, Mode=OneWay}" Width="210" />
+                            <DataGridTextColumn Header="Источник" Binding="{Binding Location, Mode=OneWay}" Width="165" />
+                            <DataGridTextColumn Header="Командная строка" Binding="{Binding Command, Mode=OneWay}" Width="*" />
+                            <DataGridTemplateColumn Header="Действие" Width="170">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate DataType="{x:Type services:WindowsStartupEntry}" xmlns:services="clr-namespace:WindowsStartupManager.Core.Services;assembly=WindowsStartupManager.Core">
+                                        <Button Content="➕ Импорт в граф"
+                                                Command="{Binding DataContext.ImportStartupEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}"
+                                                Style="{StaticResource AccentButton}"
+                                                Padding="8,3"
+                                                FontSize="11" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+
+                <!-- VIEW 4: LOAD SETTINGS & PROFILE CONFIGURATION -->
+                <Grid Visibility="{Binding IsLoadSettingsView, Converter={StaticResource BoolToVis}}" Margin="16">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="740" HorizontalAlignment="Left">
+                            <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="18" Margin="0,0,0,14">
+                                <StackPanel>
+                                    <TextBlock Text="📋 Параметры текущего профиля" FontWeight="Bold" FontSize="14" Margin="0,0,0,12" />
+                                    <TextBlock Text="Название профиля:" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding ProfileName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10" />
+                                    <TextBlock Text="Описание сценария:" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding ProfileDescription, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="18">
+                                <StackPanel>
+                                    <TextBlock Text="🛡 Интеллектуальный контроль нагрузки и троттлинг (LoadSettings)" FontWeight="Bold" FontSize="14" Margin="0,0,0,6" />
+                                    <TextBlock Text="Предотвращает 100% пиковую перегрузку процессора и диска при одновременном старте программ." FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,14" />
+
+                                    <CheckBox Content="Включить адаптивный троттлинг и ограничение параллельности" IsChecked="{Binding EnableLoadThrottling}" FontWeight="SemiBold" Margin="0,0,0,14" />
+
+                                    <UniformGrid Columns="2">
+                                        <StackPanel Margin="0,0,10,12">
+                                            <TextBlock Text="Максимум параллельных процессов (MaxConcurrentProcesses):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding MaxConcurrentProcesses, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+
+                                        <StackPanel Margin="10,0,0,12">
+                                            <TextBlock Text="Ступенчатая пауза между запусками (Stagger, мс):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding StaggerDelayMilliseconds, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+
+                                        <StackPanel Margin="0,0,10,12">
+                                            <TextBlock Text="Порог загрузки CPU для паузы (%):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding MaxCpuThresholdPercent, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+
+                                        <StackPanel Margin="10,0,0,12">
+                                            <TextBlock Text="Минимальный запас свободной памяти (RAM, MB):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding MinAvailableRamMb, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+
+                                        <StackPanel Margin="0,0,10,12">
+                                            <TextBlock Text="Предельный таймаут ожидания остывания (Cooldown, сек):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding MaxCooldownWaitSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+
+                                        <StackPanel Margin="10,0,0,12">
+                                            <TextBlock Text="Интервал опроса датчиков нагрузки (мс):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding LoadCheckIntervalMs, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                    </UniformGrid>
+
+                                    <Button Content="💾 Сохранить настройки профиля" Command="{Binding SaveProfileCommand}" Style="{StaticResource AccentButton}" HorizontalAlignment="Left" Margin="0,6,0,0" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+
+                <!-- VIEW 5: EXECUTION LOGS -->
                 <Grid Visibility="{Binding IsLogsView, Converter={StaticResource BoolToVis}}" Margin="16">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
-                        <Grid>
-                            <TextBlock Text="Журнал событий выполнения плана запуска Windows" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" />
-                            <Button Content="🗑 Очистить журнал" Command="{Binding ClearLogsCommand}" Style="{StaticResource ModernButton}" HorizontalAlignment="Right" />
-                        </Grid>
+                    <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="📋 Копировать" Command="{Binding CopyLogsCommand}" Style="{StaticResource ModernButton}" Margin="0,0,6,0" />
+                                <Button Content="🗑 Очистить" Command="{Binding ClearLogsCommand}" Style="{StaticResource DangerButton}" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="📜 Журнал событий:" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <TextBox Text="{Binding LogSearchFilter, UpdateSourceTrigger=PropertyChanged}" Width="260" ToolTip="Фильтр записей журнала" />
+                            </StackPanel>
+                        </DockPanel>
                     </Border>
 
-                    <Border Grid.Row="1" Background="#0C0E14" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6">
-                        <ListBox ItemsSource="{Binding Logs}" Background="Transparent" BorderThickness="0" FontFamily="Consolas, Cascadia Code, monospace" FontSize="12">
+                    <Border Grid.Row="1" Background="#0E121B" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="6">
+                        <ListBox ItemsSource="{Binding FilteredLogs}" Background="Transparent" BorderThickness="0" FontFamily="Cascadia Code, Consolas, monospace" FontSize="12">
                             <ListBox.ItemTemplate>
                                 <DataTemplate DataType="{x:Type models:ExecutionLogEntry}">
-                                    <TextBlock Text="{Binding}" Foreground="{StaticResource TextPrimaryBrush}" Margin="2,1" />
+                                    <TextBlock Text="{Binding}" Foreground="{Binding Level, Converter={StaticResource LogLevelToBrush}}" Margin="2,2" TextWrapping="Wrap" />
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
@@ -451,205 +738,369 @@
 
             </Grid>
 
-            <GridSplitter Grid.Column="3" Width="4" Background="{StaticResource BorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" />
-
-            <!-- RIGHT: PROPERTY INSPECTOR -->
-            <Border Grid.Column="4" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0" Padding="14">
+            <!-- RIGHT SIDEBAR: PROPERTY INSPECTOR -->
+            <Border Grid.Column="2"
+                    Width="355"
+                    Visibility="{Binding IsRightPanelVisible, Converter={StaticResource BoolToVis}}"
+                    Background="{StaticResource SurfaceBrush}"
+                    BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="1,0,0,0"
+                    Padding="14">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <TextBlock Text="ИНСПЕКТОР СВОЙСТВ" FontWeight="Bold" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,12" />
+                        <TextBlock Text="ИНСПЕКТОР СВОЙСТВ" FontWeight="Bold" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,10" />
 
-                        <!-- When a Node is Selected -->
+                        <!-- ================= WHEN A NODE IS SELECTED ================= -->
                         <StackPanel Visibility="{Binding SelectedNode, Converter={StaticResource NullToVis}}">
-                            <TextBlock Text="Название узла:" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                            <TextBox Text="{Binding SelectedNode.Title, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10" />
+                            <Border Background="{Binding SelectedNode.Type, Converter={StaticResource TypeToColor}}" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="⚡ Тест" Command="{Binding RunSelectedNodeCommand}" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="11" ToolTip="Протестировать этот узел" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding SelectedNode.Type, Converter={StaticResource TypeToIcon}}" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding SelectedNode.TypeDisplayName, Mode=OneWay}" FontWeight="Bold" FontSize="12" Foreground="White" />
+                                            <TextBlock Text="{Binding SelectedNode.StateText, Mode=OneWay}" FontSize="10" Foreground="#E2E8F0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
 
-                            <TextBlock Text="Описание:" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                            <TextBox Text="{Binding SelectedNode.Description, UpdateSourceTrigger=PropertyChanged}" Height="45" TextWrapping="Wrap" Margin="0,0,0,10" />
+                            <CheckBox Content="Узел активен (Включен в план)" IsChecked="{Binding SelectedNode.IsEnabled}" FontWeight="SemiBold" Margin="0,0,0,10" />
 
-                            <!-- Multi-Input Strategy (AND vs OR) -->
-                            <TextBlock Text="Логика объединения входов (Multi-Input):" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                            <ComboBox SelectedValue="{Binding SelectedNode.MultiInputMode}" SelectedValuePath="Tag" Margin="0,0,0,14">
+                            <TextBlock Text="Название узла:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding SelectedNode.Title, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+
+                            <TextBlock Text="Описание / Заметка:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding SelectedNode.Description, UpdateSourceTrigger=PropertyChanged}" Height="42" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="90" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Родительская папка:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding AvailableGroupOptions}"
+                                              SelectedValue="{Binding SelectedNode.GroupId}"
+                                              SelectedValuePath="Id"
+                                              DisplayMemberPath="Title" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Порядок №:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedNode.OrderIndex, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Text="Логика объединения входов (Multi-Input):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                            <ComboBox SelectedValue="{Binding SelectedNode.MultiInputMode}" SelectedValuePath="Tag" Margin="0,0,0,12">
                                 <ComboBoxItem Content="AND: Ждать ВСЕ входы (WaitAll)" Tag="{x:Static models:MultiInputMode.WaitAll}" />
                                 <ComboBoxItem Content="OR: Срабатывать от ЛЮБОГО входа (WaitAny)" Tag="{x:Static models:MultiInputMode.WaitAny}" />
                             </ComboBox>
 
-                            <!-- Node-Type Specific Editors -->
-
-                            <!-- PROCESS NODE -->
-                            <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="10" Margin="0,0,0,10"
+                            <!-- TYPE-SPECIFIC: PROCESS -->
+                            <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
                                     Visibility="{Binding SelectedNode.Type, Converter={StaticResource NodeTypeToVis}, ConverterParameter={x:Static models:StartupNodeType.Process}}">
                                 <StackPanel>
-                                    <TextBlock Text="Параметры процесса" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
+                                    <TextBlock Text="⚙ Параметры запуска процесса" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
 
-                                    <TextBlock Text="Исполняемый файл / Команда:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <Grid Margin="0,0,0,6">
+                                    <TextBlock Text="Исполняемый файл / Скрипт (.exe, .bat, .ps1):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <Grid Margin="0,0,0,8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBox Text="{Binding SelectedNode.Model.ExecutablePath, UpdateSourceTrigger=PropertyChanged}" />
-                                        <Button Grid.Column="1" Content="..." Click="BrowseFile_Click" Style="{StaticResource ModernButton}" Margin="4,0,0,0" Width="30" />
+                                        <TextBox Text="{Binding SelectedNode.ExecutablePath, UpdateSourceTrigger=PropertyChanged}" />
+                                        <Button Grid.Column="1" Content="📂" Click="BrowseFile_Click" Style="{StaticResource ModernButton}" Margin="6,0,0,0" ToolTip="Выбрать файл..." />
                                     </Grid>
 
                                     <TextBlock Text="Аргументы командной строки:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.Arguments, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
+                                    <TextBox Text="{Binding SelectedNode.Arguments, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
-                                    <TextBlock Text="Рабочая папка:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.WorkingDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
+                                    <TextBlock Text="Рабочая директория:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedNode.WorkingDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
-                                    <CheckBox Content="Запуск от имени Администратора" IsChecked="{Binding SelectedNode.Model.RunAsAdmin}" Margin="0,4" />
-                                    <CheckBox Content="Ждать завершения (Wait for exit)" IsChecked="{Binding SelectedNode.Model.WaitForExit}" Margin="0,4" />
+                                    <TextBlock Text="Режим окна:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <ComboBox SelectedValue="{Binding SelectedNode.WindowMode}" SelectedValuePath="Tag" Margin="0,0,0,8">
+                                        <ComboBoxItem Content="Обычное окно (Normal)" Tag="{x:Static models:ProcessWindowMode.Normal}" />
+                                        <ComboBoxItem Content="Скрытый фон (Hidden)" Tag="{x:Static models:ProcessWindowMode.Hidden}" />
+                                        <ComboBoxItem Content="Свернутое (Minimized)" Tag="{x:Static models:ProcessWindowMode.Minimized}" />
+                                        <ComboBoxItem Content="Развернутое (Maximized)" Tag="{x:Static models:ProcessWindowMode.Maximized}" />
+                                    </ComboBox>
+
+                                    <UniformGrid Columns="2" Margin="0,0,0,8">
+                                        <StackPanel Margin="0,0,6,0">
+                                            <TextBlock Text="Таймаут (сек):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding SelectedNode.TimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="6,0,0,0">
+                                            <TextBlock Text="Ожид. код возврата:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding SelectedNode.ExpectedExitCode, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                    </UniformGrid>
+
+                                    <CheckBox Content="Запуск от имени Администратора (UAC)" IsChecked="{Binding SelectedNode.RunAsAdmin}" Margin="0,3" />
+                                    <CheckBox Content="Ждать завершения процесса (WaitForExit)" IsChecked="{Binding SelectedNode.WaitForExit}" Margin="0,3" />
+                                    <CheckBox Content="Прервать весь граф при ошибке" IsChecked="{Binding SelectedNode.FailGraphOnError}" Margin="0,3" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- DELAY NODE -->
-                            <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="10" Margin="0,0,0,10"
+                            <!-- TYPE-SPECIFIC: DELAY -->
+                            <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
                                     Visibility="{Binding SelectedNode.Type, Converter={StaticResource NodeTypeToVis}, ConverterParameter={x:Static models:StartupNodeType.Delay}}">
                                 <StackPanel>
-                                    <TextBlock Text="Параметры задержки" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
+                                    <TextBlock Text="⏱ Параметры задержки" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
                                     <TextBlock Text="Длительность паузы (мс):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.DelayMilliseconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
+                                    <TextBox Text="{Binding SelectedNode.DelayMilliseconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                                    <TextBlock Text="Быстрые пресеты:" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <WrapPanel>
+                                        <Button Content="500 мс" Command="{Binding SelectedNode.SetDelayPresetCommand}" CommandParameter="500" Style="{StaticResource ModernButton}" Padding="7,3" FontSize="10.5" Margin="0,0,4,4" />
+                                        <Button Content="1 сек" Command="{Binding SelectedNode.SetDelayPresetCommand}" CommandParameter="1000" Style="{StaticResource ModernButton}" Padding="7,3" FontSize="10.5" Margin="0,0,4,4" />
+                                        <Button Content="2.5 сек" Command="{Binding SelectedNode.SetDelayPresetCommand}" CommandParameter="2500" Style="{StaticResource ModernButton}" Padding="7,3" FontSize="10.5" Margin="0,0,4,4" />
+                                        <Button Content="5 сек" Command="{Binding SelectedNode.SetDelayPresetCommand}" CommandParameter="5000" Style="{StaticResource ModernButton}" Padding="7,3" FontSize="10.5" Margin="0,0,4,4" />
+                                        <Button Content="10 сек" Command="{Binding SelectedNode.SetDelayPresetCommand}" CommandParameter="10000" Style="{StaticResource ModernButton}" Padding="7,3" FontSize="10.5" Margin="0,0,4,4" />
+                                    </WrapPanel>
                                 </StackPanel>
                             </Border>
 
-                            <!-- NOTIFICATION NODE -->
-                            <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="10" Margin="0,0,0,10"
+                            <!-- TYPE-SPECIFIC: NOTIFICATION -->
+                            <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
                                     Visibility="{Binding SelectedNode.Type, Converter={StaticResource NodeTypeToVis}, ConverterParameter={x:Static models:StartupNodeType.Notification}}">
                                 <StackPanel>
-                                    <TextBlock Text="Центр событий Windows" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
+                                    <TextBlock Text="🔔 Центр событий Windows" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
                                     <TextBlock Text="Заголовок уведомления:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.NotificationTitle, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
+                                    <TextBox Text="{Binding SelectedNode.NotificationTitle, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
                                     <TextBlock Text="Текст сообщения:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.NotificationMessage, UpdateSourceTrigger=PropertyChanged}" Height="40" TextWrapping="Wrap" Margin="0,0,0,6" />
-                                    <CheckBox Content="Беззвучное уведомление" IsChecked="{Binding SelectedNode.Model.NotificationSilent}" Margin="0,4" />
+                                    <TextBox Text="{Binding SelectedNode.NotificationMessage, UpdateSourceTrigger=PropertyChanged}" Height="48" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                    <TextBlock Text="Уровень важности:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <ComboBox SelectedValue="{Binding SelectedNode.NotificationSeverity}" SelectedValuePath="Tag" Margin="0,0,0,8">
+                                        <ComboBoxItem Content="Информация (Info)" Tag="{x:Static models:NotificationSeverity.Info}" />
+                                        <ComboBoxItem Content="Успех (Success)" Tag="{x:Static models:NotificationSeverity.Success}" />
+                                        <ComboBoxItem Content="Предупреждение (Warning)" Tag="{x:Static models:NotificationSeverity.Warning}" />
+                                        <ComboBoxItem Content="Ошибка (Error)" Tag="{x:Static models:NotificationSeverity.Error}" />
+                                    </ComboBox>
+                                    <CheckBox Content="Беззвучное уведомление (Silent)" IsChecked="{Binding SelectedNode.NotificationSilent}" Margin="0,3" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- CONDITION NODE -->
-                            <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="10" Margin="0,0,0,10"
+                            <!-- TYPE-SPECIFIC: CONDITION -->
+                            <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
                                     Visibility="{Binding SelectedNode.Type, Converter={StaticResource NodeTypeToVis}, ConverterParameter={x:Static models:StartupNodeType.Condition}}">
                                 <StackPanel>
-                                    <TextBlock Text="Параметры условия" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
-                                    <TextBlock Text="Тип проверки:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <ComboBox SelectedValue="{Binding SelectedNode.Model.ConditionType}" SelectedValuePath="Tag" Margin="0,0,0,6">
-                                        <ComboBoxItem Content="Доступность Интернета" Tag="{x:Static models:ConditionType.InternetAvailable}" />
-                                        <ComboBoxItem Content="Процесс запущен" Tag="{x:Static models:ConditionType.ProcessRunning}" />
-                                        <ComboBoxItem Content="Файл/Папка существует" Tag="{x:Static models:ConditionType.PathExists}" />
-                                        <ComboBoxItem Content="Загрузка CPU ниже порога" Tag="{x:Static models:ConditionType.CpuBelow}" />
-                                        <ComboBoxItem Content="Свободная RAM выше порога" Tag="{x:Static models:ConditionType.RamAvailableAbove}" />
+                                    <TextBlock Text="🔀 Параметры логического условия" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
+                                    <TextBlock Text="Критерий проверки:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <ComboBox SelectedValue="{Binding SelectedNode.ConditionType}" SelectedValuePath="Tag" Margin="0,0,0,8">
+                                        <ComboBoxItem Content="Доступность Интернета (Ping / HTTP 204)" Tag="{x:Static models:ConditionType.InternetAvailable}" />
+                                        <ComboBoxItem Content="Процесс запущен в памяти" Tag="{x:Static models:ConditionType.ProcessRunning}" />
+                                        <ComboBoxItem Content="Файл или папка существует" Tag="{x:Static models:ConditionType.PathExists}" />
+                                        <ComboBoxItem Content="Загрузка CPU ниже порога (%)" Tag="{x:Static models:ConditionType.CpuBelow}" />
+                                        <ComboBoxItem Content="Свободная RAM выше порога (MB)" Tag="{x:Static models:ConditionType.RamAvailableAbove}" />
+                                        <ComboBoxItem Content="Переменная окружения равна" Tag="{x:Static models:ConditionType.EnvironmentVariable}" />
+                                        <ComboBoxItem Content="День недели равен (Monday..Sunday)" Tag="{x:Static models:ConditionType.DayOfWeek}" />
+                                        <ComboBoxItem Content="Предшественники завершились успешно" Tag="{x:Static models:ConditionType.ExitCodeSuccess}" />
                                     </ComboBox>
-                                    <TextBlock Text="Цель (Имя процесса / Путь к файлу):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.ConditionTarget, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
-                                    <CheckBox Content="Инвертировать результат (NOT)" IsChecked="{Binding SelectedNode.Model.InvertCondition}" Margin="0,4" />
+                                    <TextBlock Text="Цель (имя процесса / путь / имя переменной):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedNode.ConditionTarget, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                                    <TextBlock Text="Пороговое или ожидаемое значение:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedNode.ConditionValue, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                                    <CheckBox Content="Инвертировать результат (Логическое NOT)" IsChecked="{Binding SelectedNode.InvertCondition}" Margin="0,3" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- LOOP NODE -->
-                            <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="10" Margin="0,0,0,10"
+                            <!-- TYPE-SPECIFIC: LOOP -->
+                            <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
                                     Visibility="{Binding SelectedNode.Type, Converter={StaticResource NodeTypeToVis}, ConverterParameter={x:Static models:StartupNodeType.Loop}}">
                                 <StackPanel>
-                                    <TextBlock Text="Параметры цикла" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
-                                    <TextBlock Text="Тип цикла:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <ComboBox SelectedValue="{Binding SelectedNode.Model.LoopType}" SelectedValuePath="Tag" Margin="0,0,0,6">
+                                    <TextBlock Text="🔁 Параметры цикла" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
+                                    <TextBlock Text="Режим цикла:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <ComboBox SelectedValue="{Binding SelectedNode.LoopType}" SelectedValuePath="Tag" Margin="0,0,0,8">
                                         <ComboBoxItem Content="Фиксированное число раз (ForCount)" Tag="{x:Static models:LoopType.ForCount}" />
                                         <ComboBoxItem Content="Пока истинно условие (WhileCondition)" Tag="{x:Static models:LoopType.WhileCondition}" />
                                         <ComboBoxItem Content="Повторять до успеха (RetryUntilSuccess)" Tag="{x:Static models:LoopType.RetryUntilSuccess}" />
                                     </ComboBox>
-                                    <TextBlock Text="Максимум итераций:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.LoopMaxIterations, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
-                                    <TextBlock Text="Интервал шага (мс):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.LoopDelayMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
-                                    <CheckBox Content="Прерывать при успехе (Break on success)" IsChecked="{Binding SelectedNode.Model.LoopBreakOnSuccess}" Margin="0,4" />
+                                    <UniformGrid Columns="2" Margin="0,0,0,8">
+                                        <StackPanel Margin="0,0,6,0">
+                                            <TextBlock Text="Макс. итераций:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding SelectedNode.LoopMaxIterations, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="6,0,0,0">
+                                            <TextBlock Text="Пауза шага (мс):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding SelectedNode.LoopDelayMs, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                    </UniformGrid>
+                                    <CheckBox Content="Выходить из цикла при успехе тела" IsChecked="{Binding SelectedNode.LoopBreakOnSuccess}" Margin="0,3" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- LOAD GUARD NODE -->
-                            <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="10" Margin="0,0,0,10"
+                            <!-- TYPE-SPECIFIC: LOAD GUARD -->
+                            <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
                                     Visibility="{Binding SelectedNode.Type, Converter={StaticResource NodeTypeToVis}, ConverterParameter={x:Static models:StartupNodeType.LoadGuard}}">
                                 <StackPanel>
-                                    <TextBlock Text="Контроль нагрузки системы" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
-                                    <TextBlock Text="Максимальный CPU (%):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.MaxCpuPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
-                                    <TextBlock Text="Минимальная RAM (MB):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.MinRamMb, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
-                                    <TextBlock Text="Таймаут ожидания спада (сек):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.CooldownWaitSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
+                                    <TextBlock Text="🛡 Локальный барьер нагрузки" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
+                                    <TextBlock Text="Максимальная загрузка CPU (%):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedNode.MaxCpuPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                                    <TextBlock Text="Минимальная свободная память RAM (MB):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedNode.MinRamMb, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                                    <TextBlock Text="Таймаут ожидания остывания (сек):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedNode.CooldownWaitSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- GATE NODE -->
-                            <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="10" Margin="0,0,0,10"
+                            <!-- TYPE-SPECIFIC: GATE -->
+                            <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
                                     Visibility="{Binding SelectedNode.Type, Converter={StaticResource NodeTypeToVis}, ConverterParameter={x:Static models:StartupNodeType.Gate}}">
                                 <StackPanel>
-                                    <TextBlock Text="Логический шлюз (Gate)" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
-                                    <TextBlock Text="Операция логики:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <ComboBox SelectedValue="{Binding SelectedNode.Model.GateType}" SelectedValuePath="Tag" Margin="0,0,0,6">
-                                        <ComboBoxItem Content="И (AND) — все входящие ветви истинны" Tag="{x:Static models:GateType.And}" />
-                                        <ComboBoxItem Content="ИЛИ (OR) — хотя бы одна входящая ветвь истинна" Tag="{x:Static models:GateType.Or}" />
-                                        <ComboBoxItem Content="ИСКЛЮЧАЮЩЕЕ ИЛИ (XOR)" Tag="{x:Static models:GateType.Xor}" />
-                                        <ComboBoxItem Content="НЕ (NOT) — инверсия" Tag="{x:Static models:GateType.Not}" />
+                                    <TextBlock Text="⚡ Логический шлюз (Gate)" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
+                                    <TextBlock Text="Булева операция над входами:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <ComboBox SelectedValue="{Binding SelectedNode.GateType}" SelectedValuePath="Tag" Margin="0,0,0,4">
+                                        <ComboBoxItem Content="И (AND) — все входы активны" Tag="{x:Static models:GateType.And}" />
+                                        <ComboBoxItem Content="ИЛИ (OR) — хотя бы один вход активен" Tag="{x:Static models:GateType.Or}" />
+                                        <ComboBoxItem Content="ИСКЛЮЧАЮЩЕЕ ИЛИ (XOR) — ровно один" Tag="{x:Static models:GateType.Xor}" />
+                                        <ComboBoxItem Content="НЕ (NOT) — инверсия входов" Tag="{x:Static models:GateType.Not}" />
                                     </ComboBox>
                                 </StackPanel>
                             </Border>
 
-                            <!-- USER PROMPT NODE -->
-                            <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="10" Margin="0,0,0,10"
+                            <!-- TYPE-SPECIFIC: USER PROMPT -->
+                            <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
                                     Visibility="{Binding SelectedNode.Type, Converter={StaticResource NodeTypeToVis}, ConverterParameter={x:Static models:StartupNodeType.UserPrompt}}">
                                 <StackPanel>
-                                    <TextBlock Text="Интерактивный запрос пользователю" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
-                                    <TextBlock Text="Текст вопроса:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.PromptQuestion, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
-                                    <TextBlock Text="Таймаут ответа (сек):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.Model.PromptTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
-                                    <CheckBox Content="По умолчанию принимать (Yes)" IsChecked="{Binding SelectedNode.Model.PromptDefaultAccept}" Margin="0,4" />
+                                    <TextBlock Text="💬 Интерактивный запрос" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
+                                    <TextBlock Text="Вопрос пользователю:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedNode.PromptQuestion, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                                    <TextBlock Text="Таймаут ожидания ответа (сек):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedNode.PromptTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                                    <CheckBox Content="Принимать автоматически по умолчанию" IsChecked="{Binding SelectedNode.PromptDefaultAccept}" Margin="0,3" />
                                 </StackPanel>
                             </Border>
-
                         </StackPanel>
 
-                        <!-- When a Group is Selected -->
+                        <!-- ================= WHEN A FOLDER / GROUP IS SELECTED ================= -->
                         <StackPanel Visibility="{Binding SelectedGroup, Converter={StaticResource NullToVis}}">
-                            <TextBlock Text="Название группы:" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                            <TextBox Text="{Binding SelectedGroup.Title, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10" />
+                            <Border Background="{Binding SelectedGroup.ColorHex, Converter={StaticResource HexToBrush}}" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="▶ Запустить" Command="{Binding SelectedGroup.RunGroupNodesCommand}" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="11" ToolTip="Выполнить все узлы этой папки" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="📁" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                        <StackPanel>
+                                            <TextBlock Text="Папка (Группа узлов)" FontWeight="Bold" FontSize="12" Foreground="White" />
+                                            <TextBlock Text="{Binding SelectedGroup.MemberCountText, Mode=OneWay}" FontSize="10.5" Foreground="#E2E8F0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
 
-                            <CheckBox Content="Группа включена" IsChecked="{Binding SelectedGroup.IsEnabled}" Margin="0,0,0,10" />
-                            <CheckBox Content="Свернуть группу" IsChecked="{Binding SelectedGroup.IsCollapsed}" Margin="0,0,0,10" />
+                            <CheckBox Content="Папка активна (Включена)" IsChecked="{Binding SelectedGroup.IsEnabled}" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <CheckBox Content="Свернуть папку на холсте" IsChecked="{Binding SelectedGroup.IsCollapsed}" Margin="0,0,0,8" />
+                            <CheckBox Content="Принудительный троттлинг внутри папки" IsChecked="{Binding SelectedGroup.Throttled}" Margin="0,0,0,12" />
 
-                            <TextBlock Text="Режим выполнения внутри группы:" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                            <ComboBox SelectedValue="{Binding SelectedGroup.ExecutionMode}" SelectedValuePath="Tag" Margin="0,0,0,10">
+                            <TextBlock Text="Название папки:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding SelectedGroup.Title, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+
+                            <TextBlock Text="Описание папки:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding SelectedGroup.Description, UpdateSourceTrigger=PropertyChanged}" Height="42" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                            <TextBlock Text="Цветовая метка папки:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                            <WrapPanel Margin="0,0,0,10">
+                                <Button Content="Синий" Command="{Binding SelectedGroup.SetColorPresetCommand}" CommandParameter="#2563EB" Background="#2563EB" Foreground="White" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="10.5" Margin="0,0,4,4" />
+                                <Button Content="Изумруд" Command="{Binding SelectedGroup.SetColorPresetCommand}" CommandParameter="#059669" Background="#059669" Foreground="White" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="10.5" Margin="0,0,4,4" />
+                                <Button Content="Фиолет" Command="{Binding SelectedGroup.SetColorPresetCommand}" CommandParameter="#7C3AED" Background="#7C3AED" Foreground="White" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="10.5" Margin="0,0,4,4" />
+                                <Button Content="Янтарь" Command="{Binding SelectedGroup.SetColorPresetCommand}" CommandParameter="#D97706" Background="#D97706" Foreground="White" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="10.5" Margin="0,0,4,4" />
+                                <Button Content="Розовый" Command="{Binding SelectedGroup.SetColorPresetCommand}" CommandParameter="#DB2777" Background="#DB2777" Foreground="White" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="10.5" Margin="0,0,4,4" />
+                                <Button Content="Бирюза" Command="{Binding SelectedGroup.SetColorPresetCommand}" CommandParameter="#0D9488" Background="#0D9488" Foreground="White" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="10.5" Margin="0,0,4,4" />
+                            </WrapPanel>
+
+                            <TextBlock Text="Режим запуска узлов папки:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                            <ComboBox SelectedValue="{Binding SelectedGroup.ExecutionMode}" SelectedValuePath="Tag" Margin="0,0,0,8">
                                 <ComboBoxItem Content="Параллельный (Parallel)" Tag="{x:Static models:GroupExecutionMode.Parallel}" />
-                                <ComboBoxItem Content="Последовательный (Sequential)" Tag="{x:Static models:GroupExecutionMode.Sequential}" />
+                                <ComboBoxItem Content="Последовательный по № (Sequential)" Tag="{x:Static models:GroupExecutionMode.Sequential}" />
                             </ComboBox>
 
-                            <TextBlock Text="Задержка перед запуском группы (мс):" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                            <TextBox Text="{Binding SelectedGroup.GroupDelayMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10" />
+                            <TextBlock Text="Предварительная задержка папки (мс):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding SelectedGroup.GroupDelayMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12" />
+
+                            <!-- Folder Actions & Member Management -->
+                            <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock Text="📦 Состав папки" FontWeight="Bold" FontSize="12" VerticalAlignment="Center" />
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Button Content="+ Новый узел" Command="{Binding SelectedGroup.AddNodeToGroupCommand}" Style="{StaticResource AccentButton}" Padding="7,3" FontSize="10.5" Margin="0,0,4,0" />
+                                            <Button Content="📐 Подогнать" Command="{Binding SelectedGroup.FitGroupBoundsCommand}" Style="{StaticResource ModernButton}" Padding="7,3" FontSize="10.5" />
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <TextBlock Text="Добавить существующий узел в папку:" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox ItemsSource="{Binding UngroupedNodes}" SelectedItem="{Binding NodeToAddToSelectedGroup}" DisplayMemberPath="Title" />
+                                        <Button Grid.Column="1" Content="📥 В папку" Command="{Binding AssignNodeToSelectedGroupCommand}" Style="{StaticResource ModernButton}" Padding="8,4" FontSize="11" Margin="6,0,0,0" />
+                                    </Grid>
+
+                                    <TextBlock Text="Узлы внутри папки:" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <ItemsControl ItemsSource="{Binding SelectedGroup.MemberNodes}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type vm:NodeViewModel}">
+                                                <Border Background="#0E121B" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="7,4" Margin="0,2">
+                                                    <DockPanel>
+                                                        <Button DockPanel.Dock="Right"
+                                                                Content="🔓"
+                                                                Command="{Binding DataContext.RemoveNodeFromGroupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"
+                                                                Style="{StaticResource ModernButton}"
+                                                                Padding="5,1" FontSize="10"
+                                                                ToolTip="Извлечь узел из папки" />
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Type, Converter={StaticResource TypeToIcon}}" Margin="0,0,6,0" />
+                                                            <TextBlock Text="{Binding Title}" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
 
+                        <!-- ================= WHEN NOTHING IS SELECTED ================= -->
+                        <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14"
+                                Visibility="{Binding HasNothingSelected, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="💡 Подсказка по работе" FontWeight="Bold" FontSize="12" Foreground="#60A5FA" Margin="0,0,0,6" />
+                                <TextBlock Text="• Нажмите ПКМ в любом месте холста для быстрого создания узлов и папок прямо под курсором." FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                <TextBlock Text="• Перетащите любой узел внутрь папки, чтобы автоматически привязать его к ней." FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                                <TextBlock Text="Горячие клавиши:" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="• F5 — Запустить выполнение графа" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                                <TextBlock Text="• Ctrl+S — Сохранить профиль" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                                <TextBlock Text="• Ctrl+D — Дублировать выбранный узел" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                                <TextBlock Text="• Ctrl+L — Авто-раскладка графа (DAG)" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                                <TextBlock Text="• Delete — Удалить выбранный узел/папку" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
         </Grid>
 
-        <!-- ================= BOTTOM STATUS BAR ================= -->
-        <Border Grid.Row="2" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="12,6">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Статус: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
-                    <TextBlock Text="{Binding StatusMessage}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Всего узлов: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
-                    <TextBlock Text="{Binding Nodes.Count}" FontWeight="Bold" FontSize="11" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,14,0" />
-                    <TextBlock Text="Групп: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+        <!-- ================= ROW 3: BOTTOM STATUS BAR ================= -->
+        <Border Grid.Row="3" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="14,6">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Узлов: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                    <TextBlock Text="{Binding Nodes.Count}" FontWeight="Bold" FontSize="11" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,12,0" />
+                    <TextBlock Text="Связей: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                    <TextBlock Text="{Binding Connections.Count}" FontWeight="Bold" FontSize="11" Foreground="{StaticResource AccentGreenBrush}" Margin="0,0,12,0" />
+                    <TextBlock Text="Папок: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
                     <TextBlock Text="{Binding Groups.Count}" FontWeight="Bold" FontSize="11" Foreground="{StaticResource AccentPurpleBrush}" />
                 </StackPanel>
-            </Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="● " Foreground="#10B981" FontSize="11" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding StatusMessage}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </DockPanel>
         </Border>
-
     </Grid>
 </Window>

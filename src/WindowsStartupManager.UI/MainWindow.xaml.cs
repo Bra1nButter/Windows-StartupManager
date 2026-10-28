@@ -1,4 +1,7 @@
+using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using Microsoft.Win32;
 using WindowsStartupManager.UI.ViewModels;
 
@@ -9,6 +12,8 @@ namespace WindowsStartupManager.UI;
 /// </summary>
 public partial class MainWindow : Window
 {
+    private bool _autoCompactedSidebars;
+
     public MainWindowViewModel ViewModel => (MainWindowViewModel)DataContext;
 
     public MainWindow()
@@ -22,7 +27,6 @@ public partial class MainWindow : Window
 
     private async void OnMainWindowLoaded(object sender, RoutedEventArgs e)
     {
-        // Parse startup command-line arguments
         var args = Environment.GetCommandLineArgs();
         bool autorun = args.Any(a => string.Equals(a, "--autorun", StringComparison.OrdinalIgnoreCase));
         bool minimized = args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
@@ -32,7 +36,6 @@ public partial class MainWindow : Window
             WindowState = WindowState.Minimized;
         }
 
-        // Check for --profile <name>
         for (int i = 0; i < args.Length - 1; i++)
         {
             if (string.Equals(args[i], "--profile", StringComparison.OrdinalIgnoreCase))
@@ -50,11 +53,87 @@ public partial class MainWindow : Window
 
         if (autorun)
         {
-            // If launched at Windows startup, wait briefly for desktop environment to settle then run profile
             await Task.Delay(1500);
             if (ViewModel.RunGraphCommand.CanExecute(null))
             {
                 ViewModel.RunGraphCommand.Execute(null);
+            }
+        }
+    }
+
+    private void Editor_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm) return;
+
+        // Calculate exact graph coordinates from mouse position on Editor
+        Point mousePos = e.GetPosition(Editor);
+        double zoom = Math.Max(0.1, Editor.ViewportZoom);
+        double graphX = Editor.ViewportLocation.X + mousePos.X / zoom;
+        double graphY = Editor.ViewportLocation.Y + mousePos.Y / zoom;
+        vm.LastContextMenuGraphLocation = new Point(Math.Round(graphX), Math.Round(graphY));
+    }
+
+    private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm) return;
+
+        if (e.NewSize.Width < 1020 && !_autoCompactedSidebars)
+        {
+            _autoCompactedSidebars = true;
+            vm.IsLeftPanelVisible = false;
+        }
+        else if (e.NewSize.Width >= 1180 && _autoCompactedSidebars)
+        {
+            _autoCompactedSidebars = false;
+            vm.IsLeftPanelVisible = true;
+            vm.IsRightPanelVisible = true;
+        }
+    }
+
+    private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm) return;
+
+        bool isTextBoxFocused = Keyboard.FocusedElement is TextBox;
+
+        if (e.Key == Key.F5)
+        {
+            if (vm.RunGraphCommand.CanExecute(null))
+            {
+                vm.RunGraphCommand.Execute(null);
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            if (vm.SaveProfileCommand.CanExecute(null))
+            {
+                vm.SaveProfileCommand.Execute(null);
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.D && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && !isTextBoxFocused)
+        {
+            if (vm.DuplicateSelectedNodeCommand.CanExecute(null))
+            {
+                vm.DuplicateSelectedNodeCommand.Execute(null);
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.L && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && !isTextBoxFocused)
+        {
+            if (vm.AutoLayoutGraphCommand.CanExecute(null))
+            {
+                vm.AutoLayoutGraphCommand.Execute(null);
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.Delete && !isTextBoxFocused)
+        {
+            if (vm.DeleteSelectedCommand.CanExecute(null))
+            {
+                vm.DeleteSelectedCommand.Execute(null);
+                e.Handled = true;
             }
         }
     }
@@ -68,15 +147,18 @@ public partial class MainWindow : Window
             CheckFileExists = true
         };
 
-        if (dlg.ShowDialog(this) == true)
+        if (dlg.ShowDialog(this) == true && ViewModel.SelectedNode != null)
         {
-            if (ViewModel.SelectedNode != null)
+            ViewModel.SelectedNode.ExecutablePath = dlg.FileName;
+            if (string.IsNullOrWhiteSpace(ViewModel.SelectedNode.WorkingDirectory))
             {
-                ViewModel.SelectedNode.Model.ExecutablePath = dlg.FileName;
-                if (string.IsNullOrWhiteSpace(ViewModel.SelectedNode.Title) || ViewModel.SelectedNode.Title.StartsWith("Новый") || ViewModel.SelectedNode.Title.StartsWith("Запуск"))
-                {
-                    ViewModel.SelectedNode.Title = System.IO.Path.GetFileNameWithoutExtension(dlg.FileName);
-                }
+                ViewModel.SelectedNode.WorkingDirectory = Path.GetDirectoryName(dlg.FileName) ?? string.Empty;
+            }
+            if (string.IsNullOrWhiteSpace(ViewModel.SelectedNode.Title) ||
+                ViewModel.SelectedNode.Title.StartsWith("Новый") ||
+                ViewModel.SelectedNode.Title.StartsWith("Запуск"))
+            {
+                ViewModel.SelectedNode.Title = Path.GetFileNameWithoutExtension(dlg.FileName);
             }
         }
     }
