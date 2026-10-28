@@ -64,6 +64,7 @@ public class MainWindowViewModel : ViewModelBase
 
     public ObservableCollection<NodeViewModel> Nodes { get; } = [];
     public ObservableCollection<GroupViewModel> Groups { get; } = [];
+    public ObservableCollection<object> CanvasElements { get; } = [];
     public ObservableCollection<ConnectionViewModel> Connections { get; } = [];
     public ObservableCollection<ExecutionLogEntry> Logs { get; } = [];
     public ObservableCollection<WindowsStartupEntry> SystemStartupEntries { get; } = [];
@@ -375,7 +376,7 @@ public class MainWindowViewModel : ViewModelBase
             {
                 CurrentProfile.Name = value;
                 OnPropertyChanged();
-                RefreshScriptSummary();
+                SyncCanvasElements(); RefreshScriptSummary();
             }
         }
     }
@@ -389,7 +390,7 @@ public class MainWindowViewModel : ViewModelBase
             {
                 CurrentProfile.Description = value;
                 OnPropertyChanged();
-                RefreshScriptSummary();
+                SyncCanvasElements(); RefreshScriptSummary();
             }
         }
     }
@@ -502,7 +503,7 @@ public class MainWindowViewModel : ViewModelBase
         OnPropertyChanged(nameof(StaggerDelayMilliseconds));
         OnPropertyChanged(nameof(MaxCooldownWaitSeconds));
         OnPropertyChanged(nameof(LoadCheckIntervalMs));
-        RefreshScriptSummary();
+        SyncCanvasElements(); RefreshScriptSummary();
     }
     #endregion
 
@@ -766,9 +767,9 @@ public class MainWindowViewModel : ViewModelBase
             }
         });
 
-        Nodes.CollectionChanged += (s, e) => { OnPropertyChanged(nameof(FilteredNodes)); RefreshGroupMemberships(); RefreshScriptSummary(); };
-        Connections.CollectionChanged += (s, e) => RefreshScriptSummary();
-        Groups.CollectionChanged += (s, e) => { RebuildGroupOptions(); RefreshGroupMemberships(); RefreshScriptSummary(); };
+        Nodes.CollectionChanged += (s, e) => { OnPropertyChanged(nameof(FilteredNodes)); RefreshGroupMemberships(); SyncCanvasElements(); SyncCanvasElements(); RefreshScriptSummary(); };
+        Connections.CollectionChanged += (s, e) => SyncCanvasElements(); RefreshScriptSummary();
+        Groups.CollectionChanged += (s, e) => { RebuildGroupOptions(); RefreshGroupMemberships(); SyncCanvasElements(); SyncCanvasElements(); RefreshScriptSummary(); };
         Logs.CollectionChanged += (s, e) => OnPropertyChanged(nameof(FilteredLogs));
         SystemStartupEntries.CollectionChanged += (s, e) => OnPropertyChanged(nameof(FilteredSystemStartupEntries));
 
@@ -810,6 +811,20 @@ public class MainWindowViewModel : ViewModelBase
         }
     }
 
+    public void SyncCanvasElements()
+    {
+        CanvasElements.Clear();
+        // Папки добавляются первыми (ZIndex = -10, фон под узлами)
+        foreach (var g in Groups)
+        {
+            CanvasElements.Add(g);
+        }
+        // Узлы добавляются поверх папок (ZIndex = 10)
+        foreach (var n in Nodes)
+        {
+            CanvasElements.Add(n);
+        }
+    }
     public void RefreshGroupMemberships()
     {
         foreach (var g in Groups)
@@ -834,7 +849,7 @@ public class MainWindowViewModel : ViewModelBase
         vm.ConfigurationChanged += (_, _) =>
         {
             RefreshGroupMemberships();
-            RefreshScriptSummary();
+            SyncCanvasElements(); RefreshScriptSummary();
         };
     }
 
@@ -917,7 +932,7 @@ public class MainWindowViewModel : ViewModelBase
         vm.ConfigurationChanged += (_, _) =>
         {
             RebuildGroupOptions();
-            RefreshScriptSummary();
+            SyncCanvasElements(); RefreshScriptSummary();
         };
     }
 
@@ -1159,7 +1174,7 @@ public class MainWindowViewModel : ViewModelBase
         RefreshGroupMemberships();
         SelectedNode = Nodes.FirstOrDefault();
         StatusMessage = $"Загружен профиль \"{profile.Name}\" ({Nodes.Count} узлов, {Groups.Count} папок)";
-        RefreshScriptSummary();
+        SyncCanvasElements(); RefreshScriptSummary();
     }
 
     public void SyncToProfile()
@@ -1389,7 +1404,7 @@ public class MainWindowViewModel : ViewModelBase
             _isMovingGroupChildren = false;
         }
 
-        RefreshScriptSummary();
+        SyncCanvasElements(); RefreshScriptSummary();
         StatusMessage = "Выполнена автоматическая раскладка графа по уровням зависимостей (DAG).";
     }
 
@@ -1586,7 +1601,7 @@ public class MainWindowViewModel : ViewModelBase
                 Nodes[i].OrderIndex = i + 1;
             }
             OnPropertyChanged(nameof(FilteredNodes));
-            RefreshScriptSummary();
+            SyncCanvasElements(); RefreshScriptSummary();
         }
     }
 

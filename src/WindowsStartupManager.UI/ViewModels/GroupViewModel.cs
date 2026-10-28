@@ -173,6 +173,15 @@ public class GroupViewModel : ViewModelBase
         }
     }
 
+    public void SetLocationDirect(Point newLocation)
+    {
+        if (SetProperty(ref _location, newLocation, nameof(Location)))
+        {
+            Model.X = newLocation.X;
+            Model.Y = newLocation.Y;
+        }
+    }
+
     public Size Size
     {
         get => _size;
@@ -185,6 +194,9 @@ public class GroupViewModel : ViewModelBase
             }
         }
     }
+
+    public bool IsVisibleOnCanvas => true;
+    public int ZIndex => -10;
 
     public bool IsSelected
     {

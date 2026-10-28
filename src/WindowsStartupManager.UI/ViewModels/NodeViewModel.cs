@@ -187,6 +187,8 @@ public class NodeViewModel : ViewModelBase
         set => SetProperty(ref _isVisibleOnCanvas, value);
     }
 
+    public int ZIndex => 10;
+
     #region Process Properties
     public string ExecutablePath
     {

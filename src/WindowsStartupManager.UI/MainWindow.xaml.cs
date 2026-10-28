@@ -138,6 +138,104 @@ public partial class MainWindow : Window
         }
     }
 
+        private bool _isDraggingGroup;
+    private Point _groupDragStartMousePos;
+    private Point _initialGroupLocation;
+    private GroupViewModel? _draggedGroup;
+    private List<(NodeViewModel Node, Point InitialLocation)> _draggedGroupNodes = new();
+
+    private void GroupHeader_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject dep)
+        {
+            if (FindVisualParent<Button>(dep) != null || FindVisualParent<CheckBox>(dep) != null)
+            {
+                return;
+            }
+        }
+
+        if (sender is FrameworkElement headerElement && headerElement.DataContext is GroupViewModel groupVm)
+        {
+            _draggedGroup = groupVm;
+            ViewModel.SelectedGroup = groupVm;
+            _isDraggingGroup = true;
+            _initialGroupLocation = groupVm.Location;
+            _groupDragStartMousePos = e.GetPosition(Editor);
+
+            _draggedGroupNodes = ViewModel.Nodes
+                .Where(n => n.GroupId == groupVm.Id)
+                .Select(n => (n, n.Location))
+                .ToList();
+
+            headerElement.CaptureMouse();
+            e.Handled = true;
+        }
+    }
+
+    private void GroupHeader_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_isDraggingGroup && _draggedGroup != null && sender is FrameworkElement headerElement && headerElement.IsMouseCaptured)
+        {
+            Point currentMousePos = e.GetPosition(Editor);
+            double zoom = Math.Max(0.05, Editor.ViewportZoom);
+            double deltaX = (currentMousePos.X - _groupDragStartMousePos.X) / zoom;
+            double deltaY = (currentMousePos.Y - _groupDragStartMousePos.Y) / zoom;
+
+            _draggedGroup.SetLocationDirect(new Point(
+                Math.Round(_initialGroupLocation.X + deltaX),
+                Math.Round(_initialGroupLocation.Y + deltaY)
+            ));
+
+            foreach (var (node, initialLoc) in _draggedGroupNodes)
+            {
+                node.SetLocationWithoutAutoGroup(new Point(
+                    Math.Round(initialLoc.X + deltaX),
+                    Math.Round(initialLoc.Y + deltaY)
+                ));
+            }
+
+            e.Handled = true;
+        }
+    }
+
+    private void GroupHeader_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_isDraggingGroup)
+        {
+            _isDraggingGroup = false;
+            _draggedGroup = null;
+            _draggedGroupNodes.Clear();
+
+            if (sender is FrameworkElement headerElement && headerElement.IsMouseCaptured)
+            {
+                headerElement.ReleaseMouseCapture();
+            }
+
+            ViewModel.RefreshGroupMemberships();
+            e.Handled = true;
+        }
+    }
+
+    private void GroupResizeGrip_DragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        if (sender is FrameworkElement thumb && thumb.DataContext is GroupViewModel group)
+        {
+            double zoom = Math.Max(0.05, Editor.ViewportZoom);
+            double newWidth = Math.Max(260, group.Size.Width + e.HorizontalChange / zoom);
+            double newHeight = Math.Max(74, group.Size.Height + e.VerticalChange / zoom);
+            group.Size = new Size(Math.Round(newWidth), Math.Round(newHeight));
+        }
+    }
+
+    private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
+    {
+        while (child != null)
+        {
+            if (child is T parent) return parent;
+            child = System.Windows.Media.VisualTreeHelper.GetParent(child);
+        }
+        return null;
+    }
     private void BrowseFile_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFileDialog
