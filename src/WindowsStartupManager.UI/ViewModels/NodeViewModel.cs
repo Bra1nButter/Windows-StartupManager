@@ -9,7 +9,7 @@ namespace WindowsStartupManager.UI.ViewModels;
 public class NodeViewModel : ViewModelBase
 {
     private Point _location;
-    private Size _size = new(240, 155);
+    private Size _size = new(275, 175);
     private bool _isSelected;
     private bool _isVisibleOnCanvas = true;
 
@@ -19,6 +19,9 @@ public class NodeViewModel : ViewModelBase
     public event EventHandler? NodeMoved;
 
     public string Id => Model.Id;
+
+    public bool IsStartNode => Type == StartupNodeType.Start;
+    public bool CanModifyInputs => Type != StartupNodeType.Start;
 
     public string Title
     {
@@ -58,6 +61,8 @@ public class NodeViewModel : ViewModelBase
                 Model.Type = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(TypeDisplayName));
+                OnPropertyChanged(nameof(IsStartNode));
+                OnPropertyChanged(nameof(CanModifyInputs));
                 RebuildPorts();
                 NotifyConfigChanged();
             }
@@ -66,14 +71,15 @@ public class NodeViewModel : ViewModelBase
 
     public string TypeDisplayName => Type switch
     {
-        StartupNodeType.Process => "Процесс / Команда",
-        StartupNodeType.Delay => "Задержка времени",
-        StartupNodeType.Notification => "Уведомление ОС",
-        StartupNodeType.Condition => "Условие (If/Else)",
+        StartupNodeType.Start => "Единая точка входа системы",
+        StartupNodeType.Process => "Запуск программы / скрипта",
+        StartupNodeType.Delay => "Таймер задержки",
+        StartupNodeType.Notification => "Уведомление Windows",
+        StartupNodeType.Condition => "Логическое условие (If/Else)",
         StartupNodeType.Loop => "Цикл / Повтор",
-        StartupNodeType.LoadGuard => "Защита нагрузки",
+        StartupNodeType.LoadGuard => "Контроль нагрузки CPU/RAM",
         StartupNodeType.Gate => "Логический шлюз",
-        StartupNodeType.UserPrompt => "Запрос пользователю",
+        StartupNodeType.UserPrompt => "Диалог подтверждения",
         _ => Type.ToString()
     };
 
@@ -138,17 +144,21 @@ public class NodeViewModel : ViewModelBase
         }
     }
 
-    public string MultiInputBadge => MultiInputMode == MultiInputMode.WaitAll ? "AND (Все входы)" : "OR (Любой вход)";
+    public string MultiInputBadge => Type == StartupNodeType.Start
+        ? "СТАРТ ПОТОКА"
+        : (MultiInputMode == MultiInputMode.WaitAll ? "AND (Все входы)" : "OR (Любой вход)");
 
     public Point Location
     {
         get => _location;
         set
         {
+            var delta = value - _location;
             if (SetProperty(ref _location, value))
             {
                 Model.X = value.X;
                 Model.Y = value.Y;
+                ShiftConnectorAnchors(delta);
                 NodeMoved?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -156,10 +166,31 @@ public class NodeViewModel : ViewModelBase
 
     public void SetLocationWithoutAutoGroup(Point newLocation)
     {
+        var delta = newLocation - _location;
         if (SetProperty(ref _location, newLocation, nameof(Location)))
         {
             Model.X = newLocation.X;
             Model.Y = newLocation.Y;
+            ShiftConnectorAnchors(delta);
+        }
+    }
+
+    private void ShiftConnectorAnchors(Vector delta)
+    {
+        if (Math.Abs(delta.X) < 0.01 && Math.Abs(delta.Y) < 0.01) return;
+        foreach (var c in InputConnectors)
+        {
+            if (c.Anchor.X != 0 || c.Anchor.Y != 0)
+            {
+                c.Anchor = new Point(c.Anchor.X + delta.X, c.Anchor.Y + delta.Y);
+            }
+        }
+        foreach (var c in OutputConnectors)
+        {
+            if (c.Anchor.X != 0 || c.Anchor.Y != 0)
+            {
+                c.Anchor = new Point(c.Anchor.X + delta.X, c.Anchor.Y + delta.Y);
+            }
         }
     }
 
@@ -168,9 +199,21 @@ public class NodeViewModel : ViewModelBase
         get => _size;
         set
         {
-            if (value.Width > 10 && value.Height > 10)
+            if (value.Width > 40 && value.Height > 40)
             {
                 SetProperty(ref _size, value);
+            }
+        }
+    }
+
+    public Size RenderedSize
+    {
+        get => _size;
+        set
+        {
+            if (value.Width > 40 && value.Height > 40)
+            {
+                Size = value;
             }
         }
     }
@@ -609,20 +652,85 @@ public class NodeViewModel : ViewModelBase
     }
     #endregion
 
-    public string SummaryText => Type switch
+    #region High-Readability Display Properties
+    public string PrimaryActionTitle => Type switch
     {
+        StartupNodeType.Start => "🚀 Начало автозапуска ОС",
         StartupNodeType.Process => string.IsNullOrWhiteSpace(ExecutablePath)
-            ? "Команда не задана"
-            : $"{Path.GetFileName(ExecutablePath)} {Arguments}".Trim(),
-        StartupNodeType.Delay => $"Пауза: {DelayMilliseconds} мс ({DelayMilliseconds / 1000.0:F1} с)",
-        StartupNodeType.Notification => $"[{NotificationSeverity}] {NotificationTitle}",
-        StartupNodeType.Condition => $"{(InvertCondition ? "NOT " : "")}{ConditionType} {(string.IsNullOrWhiteSpace(ConditionTarget) ? ConditionValue : ConditionTarget)}".Trim(),
-        StartupNodeType.Loop => $"{LoopType}: до {LoopMaxIterations}x (шаг {LoopDelayMs} мс)",
-        StartupNodeType.LoadGuard => $"CPU ≤ {MaxCpuPercent:F0}%, RAM ≥ {MinRamMb} MB",
-        StartupNodeType.Gate => $"Логический оператор: {GateType}",
-        StartupNodeType.UserPrompt => $"{PromptQuestion} ({PromptTimeoutSeconds}с)",
+            ? "⚠ Программа не выбрана"
+            : $"▶ Файл: {Path.GetFileName(ExecutablePath.Trim('\"'))}",
+        StartupNodeType.Delay => $"⏱ Ждать: {DelayMilliseconds} мс ({DelayMilliseconds / 1000.0:F1} сек)",
+        StartupNodeType.Notification => $"🔔 Тост: {(string.IsNullOrWhiteSpace(NotificationTitle) ? "Без заголовка" : NotificationTitle)}",
+        StartupNodeType.Condition => $"❓ Проверка: {GetConditionLabel()}",
+        StartupNodeType.Loop => $"🔁 Повторов: {LoopMaxIterations}x (шаг {LoopDelayMs} мс)",
+        StartupNodeType.LoadGuard => $"🛡 Лимит: CPU ≤ {MaxCpuPercent:F0}%",
+        StartupNodeType.Gate => $"⚡ Шлюз: {GateType} (Булева логика)",
+        StartupNodeType.UserPrompt => $"💬 Вопрос ({PromptTimeoutSeconds} сек)",
+        _ => Title
+    };
+
+    public string SecondaryDetailText => Type switch
+    {
+        StartupNodeType.Start => "Тяните стрелки отсюда ко всем стартовым цепочкам",
+        StartupNodeType.Process => BuildProcessDetailText(),
+        StartupNodeType.Delay => string.IsNullOrWhiteSpace(Description) ? "Пауза перед запуском следующих узлов" : Description,
+        StartupNodeType.Notification => $"Текст: \"{NotificationMessage}\"",
+        StartupNodeType.Condition => BuildConditionDetailText(),
+        StartupNodeType.Loop => $"Режим: {LoopType} | Выход по успеху: {(LoopBreakOnSuccess ? "Да" : "Нет")}",
+        StartupNodeType.LoadGuard => $"Свободная RAM ≥ {MinRamMb} MB | Таймаут: {CooldownWaitSeconds} сек",
+        StartupNodeType.Gate => "Объединяет входные сигналы и направляет поток",
+        StartupNodeType.UserPrompt => $"\"{PromptQuestion}\" (Авто: {(PromptDefaultAccept ? "Да" : "Нет")})",
         _ => Description
     };
+
+    public string FeaturePillsText => Type switch
+    {
+        StartupNodeType.Process => $"[Окно: {WindowMode}]{(RunAsAdmin ? " [🛡 Админ]" : "")}{(WaitForExit ? " [⏳ Ждать]" : " [Фон]")}",
+        StartupNodeType.Notification => $"[Важность: {NotificationSeverity}]{(NotificationSilent ? " [🔇 Тихий]" : " [🔊 Со звуком]")}",
+        StartupNodeType.Condition => InvertCondition ? "[Инверсия: NOT]" : "[Прямая проверка]",
+        _ => string.Empty
+    };
+
+    public bool HasFeaturePills => !string.IsNullOrWhiteSpace(FeaturePillsText);
+
+    private string BuildProcessDetailText()
+    {
+        if (string.IsNullOrWhiteSpace(ExecutablePath))
+        {
+            return "Откройте инспектор справа и укажите путь к .exe / .bat / .ps1";
+        }
+        if (!string.IsNullOrWhiteSpace(Arguments))
+        {
+            return $"Аргументы: {Arguments}";
+        }
+        return $"Путь: {ExecutablePath}";
+    }
+
+    private string GetConditionLabel() => ConditionType switch
+    {
+        ConditionType.InternetAvailable => "Интернет доступен",
+        ConditionType.ProcessRunning => "Процесс запущен",
+        ConditionType.PathExists => "Файл/папка существует",
+        ConditionType.CpuBelow => "Загрузка CPU ниже %",
+        ConditionType.RamAvailableAbove => "Свободная RAM выше MB",
+        ConditionType.EnvironmentVariable => "Переменная среды",
+        ConditionType.DayOfWeek => "День недели",
+        ConditionType.ExitCodeSuccess => "Успех пред. узлов",
+        _ => ConditionType.ToString()
+    };
+
+    private string BuildConditionDetailText()
+    {
+        if (ConditionType == ConditionType.InternetAvailable)
+            return "Пинг 8.8.8.8 / HTTP 204 проверка сети";
+        string target = string.IsNullOrWhiteSpace(ConditionTarget) ? "" : $"Цель: {ConditionTarget} ";
+        string val = string.IsNullOrWhiteSpace(ConditionValue) ? "" : $"Значение: {ConditionValue}";
+        string combined = $"{target}{val}".Trim();
+        return string.IsNullOrWhiteSpace(combined) ? "Укажите параметры проверки в инспекторе" : combined;
+    }
+
+    public string SummaryText => $"{PrimaryActionTitle} — {SecondaryDetailText}";
+    #endregion
 
     #region Runtime State
     public NodeExecutionState ExecutionState
@@ -641,7 +749,7 @@ public class NodeViewModel : ViewModelBase
 
     public string StateText => ExecutionState switch
     {
-        NodeExecutionState.Idle => "Ожидание",
+        NodeExecutionState.Idle => "Готов",
         NodeExecutionState.WaitingDependencies => "Ждет входов",
         NodeExecutionState.Running => CurrentIteration > 0 ? $"Цикл #{CurrentIteration}..." : "Выполняется...",
         NodeExecutionState.Succeeded => "Успешно",
@@ -714,8 +822,8 @@ public class NodeViewModel : ViewModelBase
         Model = model;
         _location = new Point(model.X, model.Y);
 
-        AddInputCommand = new RelayCommand(AddInputPort);
-        RemoveInputCommand = new RelayCommand(RemoveInputPort, () => InputConnectors.Count > 1);
+        AddInputCommand = new RelayCommand(AddInputPort, () => CanModifyInputs);
+        RemoveInputCommand = new RelayCommand(RemoveInputPort, () => CanModifyInputs && InputConnectors.Count > 1);
         SetDelayPresetCommand = new RelayCommand(p =>
         {
             if (p != null && int.TryParse(p.ToString(), out int ms))
@@ -729,6 +837,7 @@ public class NodeViewModel : ViewModelBase
 
     public void AddInputPort()
     {
+        if (!CanModifyInputs) return;
         int index = InputConnectors.Count + 1;
         string portName = $"Input_{index}";
         InputConnectors.Add(new ConnectorViewModel(this, portName, $"Вход {index}", isInput: true));
@@ -741,20 +850,17 @@ public class NodeViewModel : ViewModelBase
     {
         if (InputConnectors.Count > 1)
         {
-            var last = InputConnectors[^1];
-            if (!last.IsConnected)
-            {
-                InputConnectors.RemoveAt(InputConnectors.Count - 1);
-                Model.InputPortCount = InputConnectors.Count;
-                (RemoveInputCommand as RelayCommand)?.RaiseCanExecuteChanged();
-                NotifyConfigChanged();
-            }
+            InputConnectors.RemoveAt(InputConnectors.Count - 1);
+            Model.InputPortCount = InputConnectors.Count;
+            (RemoveInputCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            NotifyConfigChanged();
         }
     }
 
     public void EnsureInputPortExists(string portName)
     {
-        if (string.IsNullOrWhiteSpace(portName) ||
+        if (Type == StartupNodeType.Start ||
+            string.IsNullOrWhiteSpace(portName) ||
             InputConnectors.Any(c => string.Equals(c.PortName, portName, StringComparison.OrdinalIgnoreCase)))
         {
             return;
@@ -779,6 +885,12 @@ public class NodeViewModel : ViewModelBase
     {
         InputConnectors.Clear();
         OutputConnectors.Clear();
+
+        if (Model.Type == StartupNodeType.Start)
+        {
+            OutputConnectors.Add(new ConnectorViewModel(this, "Output", "🚀 Старт потока", isInput: false));
+            return;
+        }
 
         InputConnectors.Add(new ConnectorViewModel(this, "Input", "Вход 1", isInput: true));
         int count = Math.Max(1, Model.InputPortCount);
@@ -823,6 +935,10 @@ public class NodeViewModel : ViewModelBase
 
     private void NotifyConfigChanged()
     {
+        OnPropertyChanged(nameof(PrimaryActionTitle));
+        OnPropertyChanged(nameof(SecondaryDetailText));
+        OnPropertyChanged(nameof(FeaturePillsText));
+        OnPropertyChanged(nameof(HasFeaturePills));
         OnPropertyChanged(nameof(SummaryText));
         ConfigurationChanged?.Invoke(this, EventArgs.Empty);
     }

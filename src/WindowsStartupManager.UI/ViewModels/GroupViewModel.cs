@@ -10,7 +10,7 @@ public class GroupViewModel : ViewModelBase
     private Point _location;
     private Size _size;
     private bool _isSelected;
-    private double _expandedHeight = 300;
+    private double _expandedHeight = 280;
     private string _collapsedSummaryText = "Пустая папка";
 
     public NodeGroup Model { get; }
@@ -93,12 +93,12 @@ public class GroupViewModel : ViewModelBase
                 Model.IsCollapsed = value;
                 if (value)
                 {
-                    _expandedHeight = Size.Height > 85 ? Size.Height : 300;
+                    _expandedHeight = Size.Height > 90 ? Size.Height : 280;
                     Size = new Size(Size.Width, 74);
                 }
                 else
                 {
-                    Size = new Size(Size.Width, _expandedHeight > 85 ? _expandedHeight : 300);
+                    Size = new Size(Size.Width, _expandedHeight > 90 ? _expandedHeight : 280);
                 }
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CollapseIcon));
@@ -187,12 +187,42 @@ public class GroupViewModel : ViewModelBase
         get => _size;
         set
         {
-            if (SetProperty(ref _size, value))
+            double w = Math.Max(280, Math.Round(value.Width));
+            double h = Math.Max(70, Math.Round(value.Height));
+            var normalized = new Size(w, h);
+            if (SetProperty(ref _size, normalized))
             {
-                Model.Width = value.Width;
-                Model.Height = value.Height;
+                Model.Width = w;
+                Model.Height = h;
+                if (!IsCollapsed && h > 90)
+                {
+                    _expandedHeight = h;
+                }
+                OnPropertyChanged(nameof(Width));
+                OnPropertyChanged(nameof(Height));
             }
         }
+    }
+
+    public double Width
+    {
+        get => _size.Width;
+        set => Size = new Size(value, _size.Height);
+    }
+
+    public double Height
+    {
+        get => _size.Height;
+        set => Size = new Size(_size.Width, value);
+    }
+
+    /// <summary>
+    /// Ignored setter so Nodify ItemContainer.ActualSize never overwrites our explicit folder Size!
+    /// </summary>
+    public Size RenderedSize
+    {
+        get => _size;
+        set { }
     }
 
     public bool IsVisibleOnCanvas => true;
@@ -250,7 +280,7 @@ public class GroupViewModel : ViewModelBase
         Model = model;
         _location = new Point(model.X, model.Y);
         _size = new Size(Math.Max(320, model.Width), Math.Max(74, model.Height));
-        _expandedHeight = model.Height > 85 ? model.Height : 300;
+        _expandedHeight = model.Height > 90 ? model.Height : 280;
 
         ToggleCollapseCommand = new RelayCommand(() => IsCollapsed = !IsCollapsed);
         SelectGroupCommand = new RelayCommand(() => IsSelected = true);

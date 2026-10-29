@@ -27,7 +27,10 @@ public enum StartupNodeType
     Gate = 6,
 
     /// <summary>User confirmation prompt with timeout.</summary>
-    UserPrompt = 7
+    UserPrompt = 7,
+
+    /// <summary>Single system entry point node from which startup sequences originate.</summary>
+    Start = 8
 }
 
 /// <summary>

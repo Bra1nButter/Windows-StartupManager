@@ -26,11 +26,18 @@ public class StartupProfile
     public List<NodeGroup> Groups { get; set; } = [];
 
     /// <summary>
-    /// Gets all nodes that have no incoming connections (roots of execution).
-    /// For groups configured with Sequential execution mode, only the first node by OrderIndex is a root.
+    /// Gets the primary entry point node(s) of execution.
+    /// If a StartupNodeType.Start node exists and has outgoing connections, execution begins strictly from Start.
+    /// Otherwise falls back to nodes with 0 incoming connections.
     /// </summary>
     public IEnumerable<StartupNode> GetRootNodes()
     {
+        var startNodes = Nodes.Where(n => n.Type == StartupNodeType.Start).ToList();
+        if (startNodes.Count > 0 && Connections.Any(c => startNodes.Any(s => s.Id == c.SourceNodeId)))
+        {
+            return startNodes;
+        }
+
         var targetNodeIds = new HashSet<string>(Connections.Select(c => c.TargetNodeId));
         var seqGroupIds = Groups.Where(g => g.ExecutionMode == GroupExecutionMode.Sequential).Select(g => g.Id).ToHashSet();
         var nonRootSeqNodeIds = Nodes
@@ -43,25 +50,16 @@ public class StartupProfile
         return Nodes.Where(n => !targetNodeIds.Contains(n.Id) && !nonRootSeqNodeIds.Contains(n.Id));
     }
 
-    /// <summary>
-    /// Gets all incoming connections for a specific node.
-    /// </summary>
     public IEnumerable<NodeConnection> GetIncomingConnections(string nodeId)
     {
         return Connections.Where(c => c.TargetNodeId == nodeId);
     }
 
-    /// <summary>
-    /// Gets all outgoing connections from a specific node.
-    /// </summary>
     public IEnumerable<NodeConnection> GetOutgoingConnections(string nodeId)
     {
         return Connections.Where(c => c.SourceNodeId == nodeId);
     }
 
-    /// <summary>
-    /// Gets all nodes belonging to a specific group.
-    /// </summary>
     public IEnumerable<StartupNode> GetGroupNodes(string groupId)
     {
         return Nodes.Where(n => n.GroupId == groupId);

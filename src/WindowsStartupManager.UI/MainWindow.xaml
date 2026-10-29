@@ -8,7 +8,7 @@
         xmlns:models="clr-namespace:WindowsStartupManager.Core.Models;assembly=WindowsStartupManager.Core"
         mc:Ignorable="d"
         Title="Windows Startup Manager — Интеллектуальный менеджер автозапуска и DAG-правил"
-        Height="860" Width="1420"
+        Height="860" Width="1440"
         MinHeight="520" MinWidth="760"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BackgroundBrush}"
@@ -19,9 +19,10 @@
 
     <Window.Resources>
         <!-- Unified ItemContainer Style for all Canvas Elements (Nodes & Folders) -->
+        <!-- Note: ActualSize binds to RenderedSize so it never overwrites explicit Folder Size! -->
         <Style x:Key="CanvasItemContainerStyle" TargetType="{x:Type nodify:ItemContainer}">
             <Setter Property="Location" Value="{Binding Location, Mode=TwoWay}" />
-            <Setter Property="ActualSize" Value="{Binding Size, Mode=OneWayToSource}" />
+            <Setter Property="ActualSize" Value="{Binding RenderedSize, Mode=OneWayToSource}" />
             <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
             <Setter Property="Visibility" Value="{Binding IsVisibleOnCanvas, Converter={StaticResource BoolToVis}}" />
             <Setter Property="Panel.ZIndex" Value="{Binding ZIndex}" />
@@ -68,7 +69,6 @@
         <!-- ================= ROW 0: ADAPTIVE HEADER & HUD ================= -->
         <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="14,8">
             <DockPanel LastChildFill="True">
-                <!-- Right: Live System Telemetry & Windows Autostart -->
                 <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Border Background="#0E121B" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,4" Margin="0,2,8,2">
                         <StackPanel Width="105">
@@ -91,10 +91,9 @@
                     </Border>
 
                     <CheckBox Content="Автозапуск с ОС" IsChecked="{Binding IsWindowsStartupEnabled}" FontWeight="SemiBold" Margin="2,2,10,2" ToolTip="Регистрирует программу в HKCU\Software\Microsoft\Windows\CurrentVersion\Run" />
-                    <Button Content="🔔 Тест тоста" Command="{Binding SendTestNotificationCommand}" Style="{StaticResource ModernButton}" Margin="0,2" ToolTip="Отправить тестовое уведомление в Центр событий Windows" />
+                    <Button Content="🔔 Тест тоста" Command="{Binding SendTestNotificationCommand}" Style="{StaticResource ModernButton}" Margin="0,2" ToolTip="Отправить тестовое уведомление в Центр уведомлений Windows" />
                 </WrapPanel>
 
-                <!-- Left/Center: Brand, Profile Selector & Execution Controls -->
                 <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,16,2">
                         <Border Background="#2563EB" CornerRadius="8" Width="32" Height="32" Margin="0,0,9,0">
@@ -114,7 +113,7 @@
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,8,2">
-                        <Button Content="▶ Запустить граф" Command="{Binding RunGraphCommand}" Style="{StaticResource AccentButton}" Margin="0,0,5,0" ToolTip="Выполнить весь граф запуска (F5)" />
+                        <Button Content="▶ Запустить граф" Command="{Binding RunGraphCommand}" Style="{StaticResource AccentButton}" Margin="0,0,5,0" ToolTip="Выполнить весь граф запуска от точки входа (F5)" />
                         <Button Content="⚡ Тест узла" Command="{Binding RunSelectedNodeCommand}" Style="{StaticResource SuccessButton}" Margin="0,0,5,0" ToolTip="Изолированно протестировать выбранный узел" />
                         <Button Content="{Binding PauseResumeText}" Command="{Binding PauseResumeCommand}" Style="{StaticResource ModernButton}" Margin="0,0,5,0" />
                         <Button Content="⏹ Стоп" Command="{Binding StopGraphCommand}" Style="{StaticResource DangerButton}" Margin="0,0,10,0" />
@@ -220,7 +219,7 @@
 
                 <!-- VIEW 1: NODIFY DAG GRAPH CANVAS -->
                 <Grid Visibility="{Binding IsNodeGraphView, Converter={StaticResource BoolToVis}}">
-                                        <nodify:NodifyEditor x:Name="Editor"
+                    <nodify:NodifyEditor x:Name="Editor"
                                          ItemsSource="{Binding CanvasElements}"
                                          Connections="{Binding Connections}"
                                          ViewportLocation="{Binding ViewportLocation, Mode=TwoWay}"
@@ -239,106 +238,108 @@
 
                         <!-- DataTemplates for CanvasElements (Groups & Nodes) -->
                         <nodify:NodifyEditor.Resources>
-                            <!-- FOLDER / GROUP TEMPLATE -->
-                            <DataTemplate DataType="{x:Type vm:GroupViewModel}">
-                                <nodify:GroupingNode Header="{Binding}"
-                                                     ActualSize="{Binding Size, Mode=TwoWay}"
-                                                     MovementMode="Self"
-                                                     IsContentHitTestVisible="False"
-                                                     Background="{Binding ColorHex, Converter={StaticResource HexToBrush}, ConverterParameter=28}"
-                                                     BorderBrush="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
-                                                     BorderThickness="2">
-                                    <nodify:GroupingNode.HeaderTemplate>
-                                        <DataTemplate DataType="{x:Type vm:GroupViewModel}">
-                                            <StackPanel>
-                                                <Border Background="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
-                                                        Padding="10,6" CornerRadius="4,4,0,0"
-                                                        Cursor="SizeAll"
-                                                        PreviewMouseLeftButtonDown="GroupHeader_PreviewMouseLeftButtonDown"
-                                                        PreviewMouseMove="GroupHeader_PreviewMouseMove"
-                                                        PreviewMouseLeftButtonUp="GroupHeader_PreviewMouseLeftButtonUp">
-                                                    <DockPanel LastChildFill="True">
-                                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Cursor="Arrow">
-                                                            <Border Background="#33000000" CornerRadius="4" Padding="6,2" Margin="0,0,5,0" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding MemberCountText, Mode=OneWay}" FontSize="10" Foreground="White" FontWeight="Bold" />
-                                                            </Border>
-                                                            <Border Background="#33000000" CornerRadius="4" Padding="6,2" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding ModeBadgeText, Mode=OneWay}" FontSize="10" Foreground="#E2E8F0" FontWeight="SemiBold" />
-                                                            </Border>
-                                                            <Button Content="+ Узел"
-                                                                    Command="{Binding AddNodeToGroupCommand}"
-                                                                    Padding="6,2" Height="22" FontSize="10" FontWeight="Bold"
-                                                                    Background="#33000000" Foreground="White" BorderThickness="0"
-                                                                    Margin="0,0,4,0" Cursor="Hand" ToolTip="Добавить новый узел сразу внутрь этой папки" />
-                                                            <Button Content="▶"
-                                                                    Command="{Binding RunGroupNodesCommand}"
-                                                                    Width="22" Height="22" FontSize="10"
-                                                                    Background="#33000000" Foreground="#6EE7B7" BorderThickness="0"
-                                                                    Margin="0,0,4,0" Cursor="Hand" ToolTip="Запустить все активные узлы этой папки" />
-                                                            <Button Content="📐"
-                                                                    Command="{Binding FitGroupBoundsCommand}"
-                                                                    Width="22" Height="22" FontSize="10"
-                                                                    Background="#33000000" Foreground="White" BorderThickness="0"
-                                                                    Margin="0,0,4,0" Cursor="Hand" ToolTip="Подогнать границы папки под вложенные узлы" />
-                                                            <Button Content="⚙"
-                                                                    Command="{Binding SelectGroupCommand}"
-                                                                    Width="22" Height="22" FontSize="11"
-                                                                    Background="#33000000" Foreground="White" BorderThickness="0"
-                                                                    Margin="0,0,4,0" Cursor="Hand" ToolTip="Настроить папку в инспекторе" />
-                                                            <Button Content="{Binding CollapseIcon, Mode=OneWay}"
-                                                                    Command="{Binding ToggleCollapseCommand}"
-                                                                    Width="22" Height="22" FontSize="10"
-                                                                    Background="#33000000" Foreground="White" BorderThickness="0"
-                                                                    Cursor="Hand" ToolTip="Свернуть / Развернуть папку" />
-                                                        </StackPanel>
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <TextBlock Text="⠿ " FontSize="14" Foreground="White" Opacity="0.8" VerticalAlignment="Center" ToolTip="Потяните для перемещения папки" />
-                                                            <CheckBox IsChecked="{Binding IsEnabled}" Margin="0,0,6,0" Cursor="Hand" ToolTip="Включить / Отключить всю папку" />
-                                                            <TextBlock Text="📁 " FontSize="13" VerticalAlignment="Center" />
-                                                            <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="12.5" Foreground="White" VerticalAlignment="Center" />
-                                                        </StackPanel>
-                                                    </DockPanel>
-                                                </Border>
-                                                <Border Background="#CC0E121B" Padding="10,5"
-                                                        Visibility="{Binding IsCollapsed, Converter={StaticResource BoolToVis}}"
-                                                        Cursor="SizeAll"
-                                                        PreviewMouseLeftButtonDown="GroupHeader_PreviewMouseLeftButtonDown"
-                                                        PreviewMouseMove="GroupHeader_PreviewMouseMove"
-                                                        PreviewMouseLeftButtonUp="GroupHeader_PreviewMouseLeftButtonUp">
-                                                    <TextBlock Text="{Binding CollapsedSummaryText, Mode=OneWay}" FontSize="11" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis" />
-                                                </Border>
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </nodify:GroupingNode.HeaderTemplate>
 
-                                    <Grid>
-                                        <Thumb HorizontalAlignment="Right"
-                                               VerticalAlignment="Bottom"
-                                               Width="18" Height="18"
-                                               Margin="0,0,3,3"
-                                               Cursor="SizeNWSE"
-                                               DragDelta="GroupResizeGrip_DragDelta"
-                                               ToolTip="Потяните для изменения размера папки">
-                                            <Thumb.Template>
-                                                <ControlTemplate>
-                                                    <Border Background="Transparent">
-                                                        <Path Data="M 14,3 L 14,14 L 3,14 Z M 14,8 L 14,14 L 8,14 Z"
-                                                              Fill="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
-                                                              Opacity="0.85" />
+                            <!-- PIXEL-ACCURATE FOLDER / GROUP TEMPLATE -->
+                            <DataTemplate DataType="{x:Type vm:GroupViewModel}">
+                                <Grid Width="{Binding Width, Mode=OneWay}" Height="{Binding Height, Mode=OneWay}">
+                                    <!-- Background & Border (Pass-through clicks to nodes inside!) -->
+                                    <Border Background="{Binding ColorHex, Converter={StaticResource HexToBrush}, ConverterParameter=26}"
+                                            BorderBrush="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
+                                            BorderThickness="2"
+                                            CornerRadius="10"
+                                            IsHitTestVisible="False" />
+
+                                    <!-- Top Draggable Header & Collapsed Bar -->
+                                    <StackPanel VerticalAlignment="Top" IsHitTestVisible="True">
+                                        <Border Background="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
+                                                Padding="10,6"
+                                                CornerRadius="8,8,0,0"
+                                                Cursor="SizeAll"
+                                                PreviewMouseLeftButtonDown="GroupHeader_PreviewMouseLeftButtonDown"
+                                                PreviewMouseMove="GroupHeader_PreviewMouseMove"
+                                                PreviewMouseLeftButtonUp="GroupHeader_PreviewMouseLeftButtonUp">
+                                            <DockPanel LastChildFill="True">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Cursor="Arrow">
+                                                    <Border Background="#38000000" CornerRadius="4" Padding="6,2" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding MemberCountText, Mode=OneWay}" FontSize="10" Foreground="White" FontWeight="Bold" />
                                                     </Border>
-                                                </ControlTemplate>
-                                            </Thumb.Template>
-                                        </Thumb>
-                                    </Grid>
-                                </nodify:GroupingNode>
+                                                    <Border Background="#38000000" CornerRadius="4" Padding="6,2" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding ModeBadgeText, Mode=OneWay}" FontSize="10" Foreground="#E2E8F0" FontWeight="SemiBold" />
+                                                    </Border>
+                                                    <Button Content="+ Узел"
+                                                            Command="{Binding AddNodeToGroupCommand}"
+                                                            Padding="6,2" Height="22" FontSize="10" FontWeight="Bold"
+                                                            Background="#38000000" Foreground="White" BorderThickness="0"
+                                                            Margin="0,0,4,0" Cursor="Hand" ToolTip="Добавить новый узел сразу внутрь этой папки" />
+                                                    <Button Content="▶"
+                                                            Command="{Binding RunGroupNodesCommand}"
+                                                            Width="22" Height="22" FontSize="10"
+                                                            Background="#38000000" Foreground="#6EE7B7" BorderThickness="0"
+                                                            Margin="0,0,4,0" Cursor="Hand" ToolTip="Запустить все активные узлы этой папки" />
+                                                    <Button Content="📐"
+                                                            Command="{Binding FitGroupBoundsCommand}"
+                                                            Width="22" Height="22" FontSize="10"
+                                                            Background="#38000000" Foreground="White" BorderThickness="0"
+                                                            Margin="0,0,4,0" Cursor="Hand" ToolTip="Автоматически подогнать границы папки под вложенные узлы" />
+                                                    <Button Content="⚙"
+                                                            Command="{Binding SelectGroupCommand}"
+                                                            Width="22" Height="22" FontSize="11"
+                                                            Background="#38000000" Foreground="White" BorderThickness="0"
+                                                            Margin="0,0,4,0" Cursor="Hand" ToolTip="Настроить папку в инспекторе" />
+                                                    <Button Content="{Binding CollapseIcon, Mode=OneWay}"
+                                                            Command="{Binding ToggleCollapseCommand}"
+                                                            Width="22" Height="22" FontSize="10"
+                                                            Background="#38000000" Foreground="White" BorderThickness="0"
+                                                            Cursor="Hand" ToolTip="Свернуть / Развернуть папку" />
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="⠿ " FontSize="14" Foreground="White" Opacity="0.85" VerticalAlignment="Center" ToolTip="Потяните за шапку для перемещения папки вместе с узлами" />
+                                                    <CheckBox IsChecked="{Binding IsEnabled}" Margin="0,0,6,0" Cursor="Hand" ToolTip="Включить / Отключить всю папку" />
+                                                    <TextBlock Text="📁 " FontSize="13" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="12.5" Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+
+                                        <Border Background="#D90E121B" Padding="10,6" CornerRadius="0,0,8,8"
+                                                Visibility="{Binding IsCollapsed, Converter={StaticResource BoolToVis}}"
+                                                Cursor="SizeAll"
+                                                PreviewMouseLeftButtonDown="GroupHeader_PreviewMouseLeftButtonDown"
+                                                PreviewMouseMove="GroupHeader_PreviewMouseMove"
+                                                PreviewMouseLeftButtonUp="GroupHeader_PreviewMouseLeftButtonUp">
+                                            <TextBlock Text="{Binding CollapsedSummaryText, Mode=OneWay}" FontSize="11" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis" />
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- Bottom-Right Interactive Resize Grip -->
+                                    <Thumb HorizontalAlignment="Right"
+                                           VerticalAlignment="Bottom"
+                                           Width="20" Height="20"
+                                           Margin="0,0,3,3"
+                                           Cursor="SizeNWSE"
+                                           IsHitTestVisible="True"
+                                           DragDelta="GroupResizeGrip_DragDelta"
+                                           ToolTip="Потяните для изменения размера папки">
+                                        <Thumb.Template>
+                                            <ControlTemplate>
+                                                <Border Background="Transparent">
+                                                    <Path Data="M 15,3 L 15,15 L 3,15 Z M 15,8 L 15,15 L 8,15 Z"
+                                                          Fill="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
+                                                          Opacity="0.9" />
+                                                </Border>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Grid>
                             </DataTemplate>
 
-                            <!-- VECTOR-CRISP NODE CARD TEMPLATE -->
+                            <!-- HIGH-READABILITY VECTOR-CRISP NODE CARD TEMPLATE -->
                             <DataTemplate DataType="{x:Type vm:NodeViewModel}">
                                 <Grid>
+                                    <!-- Outer Selection Ring with exact matching rounded corners -->
                                     <Border CornerRadius="12"
                                             Margin="-3"
-                                            BorderBrush="#60A5FA"
+                                            BorderBrush="#38BDF8"
                                             BorderThickness="2.5"
                                             Background="Transparent"
                                             IsHitTestVisible="False"
@@ -348,8 +349,8 @@
                                             BorderBrush="{Binding ExecutionState, Converter={StaticResource StateToBrush}}"
                                             BorderThickness="2"
                                             CornerRadius="10"
-                                            MinWidth="225"
-                                            MaxWidth="285">
+                                            MinWidth="265"
+                                            MaxWidth="315">
                                         <Border.ContextMenu>
                                             <ContextMenu>
                                                 <MenuItem Header="⚡ Протестировать этот узел"
@@ -357,13 +358,16 @@
                                                           CommandParameter="{Binding}" />
                                                 <MenuItem Header="📋 Дублировать узел"
                                                           Command="{Binding DataContext.DuplicateSelectedNodeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                          CommandParameter="{Binding}" />
+                                                          CommandParameter="{Binding}"
+                                                          IsEnabled="{Binding CanModifyInputs}" />
                                                 <MenuItem Header="➕ Добавить входной порт (+ вход)"
-                                                          Command="{Binding AddInputCommand}" />
+                                                          Command="{Binding AddInputCommand}"
+                                                          IsEnabled="{Binding CanModifyInputs}" />
                                                 <Separator />
                                                 <MenuItem Header="📁 Поместить в новую папку"
                                                           Command="{Binding DataContext.MoveNodeToNewGroupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                          CommandParameter="{Binding}" />
+                                                          CommandParameter="{Binding}"
+                                                          IsEnabled="{Binding CanModifyInputs}" />
                                                 <MenuItem Header="🔓 Извлечь из папки"
                                                           Command="{Binding DataContext.RemoveNodeFromGroupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                           CommandParameter="{Binding}"
@@ -374,11 +378,12 @@
                                                 <Separator />
                                                 <MenuItem Header="❌ Удалить узел"
                                                           Command="{Binding DataContext.DeleteSelectedCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                          CommandParameter="{Binding}" />
+                                                          CommandParameter="{Binding}"
+                                                          IsEnabled="{Binding CanModifyInputs}" />
                                             </ContextMenu>
                                         </Border.ContextMenu>
 
-                                        <Grid Margin="0,0,0,6">
+                                        <Grid Margin="0,0,0,7">
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto" />
                                                 <RowDefinition Height="Auto" />
@@ -387,35 +392,37 @@
                                             </Grid.RowDefinitions>
 
                                             <!-- Row 0: Node Header -->
-                                            <Border Grid.Row="0" Background="{Binding Type, Converter={StaticResource TypeToColor}}" CornerRadius="8,8,0,0" Padding="10,6">
+                                            <Border Grid.Row="0" Background="{Binding Type, Converter={StaticResource TypeToColor}}" CornerRadius="8,8,0,0" Padding="11,7">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="{Binding Type, Converter={StaticResource TypeToIcon}}" FontSize="15" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="0" Text="{Binding Type, Converter={StaticResource TypeToIcon}}" FontSize="16" Margin="0,0,8,0" VerticalAlignment="Center" />
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Text="{Binding TypeDisplayName, Mode=OneWay}" FontSize="9.5" Foreground="#E2E8F0" Opacity="0.9" />
+                                                        <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="12.5" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding TypeDisplayName, Mode=OneWay}" FontSize="10" Foreground="#F1F5F9" Opacity="0.92" />
                                                     </StackPanel>
-                                                    <CheckBox Grid.Column="2" IsChecked="{Binding IsEnabled}" VerticalAlignment="Center" ToolTip="Активность узла" />
+                                                    <CheckBox Grid.Column="2" IsChecked="{Binding IsEnabled}" VerticalAlignment="Center"
+                                                              Visibility="{Binding CanModifyInputs, Converter={StaticResource BoolToVis}}"
+                                                              ToolTip="Включить / отключить узел" />
                                                 </Grid>
                                             </Border>
 
-                                            <!-- Row 1: Badges -->
-                                            <DockPanel Grid.Row="1" Margin="8,5,8,2">
-                                                <Border Background="#0E121B" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="5,2" HorizontalAlignment="Left">
-                                                    <TextBlock Text="{Binding MultiInputBadge, Mode=OneWay}" FontSize="9.5" Foreground="#60A5FA" FontWeight="SemiBold" />
+                                            <!-- Row 1: Badges (Multi-Input Mode, Execution State, Duration) -->
+                                            <DockPanel Grid.Row="1" Margin="9,6,9,2">
+                                                <Border Background="#0B0E14" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding MultiInputBadge, Mode=OneWay}" FontSize="9.5" Foreground="#38BDF8" FontWeight="Bold" />
                                                 </Border>
                                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding DurationBadgeText, Mode=OneWay}" FontSize="9.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                                    <TextBlock Text="{Binding StateText, Mode=OneWay}" FontSize="10" FontWeight="Bold" Foreground="{Binding ExecutionState, Converter={StaticResource StateToBrush}}" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding DurationBadgeText, Mode=OneWay}" FontSize="10" Foreground="#94A3B8" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding StateText, Mode=OneWay}" FontSize="10.5" FontWeight="Bold" Foreground="{Binding ExecutionState, Converter={StaticResource StateToBrush}}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </DockPanel>
 
-                                            <!-- Row 2: Connectors -->
-                                            <Grid Grid.Row="2" Margin="4,4">
+                                            <!-- Row 2: Connectors (Inputs & Outputs) -->
+                                            <Grid Grid.Row="2" Margin="4,3">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="*" />
@@ -432,13 +439,14 @@
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
                                                     </ItemsControl>
-                                                    <StackPanel Orientation="Horizontal" Margin="6,3,0,0">
-                                                        <Button Content="+ вход" Command="{Binding AddInputCommand}" Style="{StaticResource ModernButton}" FontSize="9.5" Padding="5,2" Margin="0,0,4,0" ToolTip="Добавить входной порт" />
-                                                        <Button Content="-" Command="{Binding RemoveInputCommand}" Style="{StaticResource ModernButton}" FontSize="9.5" Padding="6,2" ToolTip="Удалить последний неиспользуемый входной порт" />
+                                                    <StackPanel Orientation="Horizontal" Margin="6,3,0,0"
+                                                                Visibility="{Binding CanModifyInputs, Converter={StaticResource BoolToVis}}">
+                                                        <Button Content="+ вход" Command="{Binding AddInputCommand}" Style="{StaticResource ModernButton}" FontSize="9.5" Padding="6,2" Margin="0,0,4,0" ToolTip="Добавить дополнительный входной порт" />
+                                                        <Button Content="-" Command="{Binding RemoveInputCommand}" Style="{StaticResource ModernButton}" FontSize="9.5" Padding="6,2" ToolTip="Удалить последний входной порт" />
                                                     </StackPanel>
                                                 </StackPanel>
 
-                                                <StackPanel Grid.Column="1">
+                                                <StackPanel Grid.Column="1" HorizontalAlignment="Right">
                                                     <ItemsControl ItemsSource="{Binding OutputConnectors}">
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate DataType="{x:Type vm:ConnectorViewModel}">
@@ -452,12 +460,41 @@
                                                 </StackPanel>
                                             </Grid>
 
-                                            <!-- Row 3: Parameter Summary & Error -->
-                                            <StackPanel Grid.Row="3" Margin="8,3,8,0">
-                                                <Border Background="#0E121B" CornerRadius="5" Padding="7,4">
-                                                    <TextBlock Text="{Binding SummaryText, Mode=OneWay}" FontSize="10.5" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis" ToolTip="{Binding SummaryText, Mode=OneWay}" />
+                                            <!-- Row 3: Crystal-Clear Readability Block (What this node actually executes!) -->
+                                            <StackPanel Grid.Row="3" Margin="8,4,8,0">
+                                                <Border Background="#0B0E14" BorderBrush="#222C40" BorderThickness="1" CornerRadius="6" Padding="8,6">
+                                                    <StackPanel>
+                                                        <!-- Primary Action / Executable Name -->
+                                                        <TextBlock Text="{Binding PrimaryActionTitle, Mode=OneWay}"
+                                                                   FontSize="12"
+                                                                   FontWeight="Bold"
+                                                                   Foreground="#F8FAFC"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   ToolTip="{Binding PrimaryActionTitle, Mode=OneWay}" />
+
+                                                        <!-- Secondary Command / Arguments / Target Details -->
+                                                        <TextBlock Text="{Binding SecondaryDetailText, Mode=OneWay}"
+                                                                   FontSize="10.5"
+                                                                   FontFamily="Consolas, Segoe UI"
+                                                                   Foreground="#93C5FD"
+                                                                   Margin="0,3,0,0"
+                                                                   TextWrapping="Wrap"
+                                                                   MaxHeight="34"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   ToolTip="{Binding SecondaryDetailText, Mode=OneWay}" />
+
+                                                        <!-- Feature Pills ([Окно: Hidden] [Админ] [Ждать]) -->
+                                                        <TextBlock Text="{Binding FeaturePillsText, Mode=OneWay}"
+                                                                   Visibility="{Binding HasFeaturePills, Converter={StaticResource BoolToVis}}"
+                                                                   FontSize="9.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="#34D399"
+                                                                   Margin="0,4,0,0"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
                                                 </Border>
-                                                <Border Background="#450A0A" BorderBrush="#EF4444" BorderThickness="1" CornerRadius="4" Padding="6,3" Margin="0,4,0,0"
+
+                                                <Border Background="#450A0A" BorderBrush="#EF4444" BorderThickness="1" CornerRadius="5" Padding="6,3" Margin="0,4,0,0"
                                                         Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
                                                     <TextBlock Text="{Binding LastError, Mode=OneWay}" FontSize="9.5" Foreground="#FCA5A5" TextTrimming="CharacterEllipsis" ToolTip="{Binding LastError, Mode=OneWay}" />
                                                 </Border>
@@ -500,21 +537,31 @@
                             </ContextMenu>
                         </nodify:NodifyEditor.ContextMenu>
 
-                        <!-- CONNECTIONS -->
+                        <!-- SMOOTH BEZIER CONNECTIONS WITH DIRECTIONAL ARROWS (Hides automatically when endpoint folder is collapsed!) -->
                         <nodify:NodifyEditor.ConnectionTemplate>
                             <DataTemplate DataType="{x:Type vm:ConnectionViewModel}">
-                                <nodify:CircuitConnection Source="{Binding Source.Anchor}"
-                                                          Target="{Binding Target.Anchor}"
-                                                          Stroke="#3B82F6"
-                                                          StrokeThickness="2.5" />
+                                <nodify:Connection Source="{Binding Source.Anchor}"
+                                                   Target="{Binding Target.Anchor}"
+                                                   Visibility="{Binding IsVisibleOnCanvas, Converter={StaticResource BoolToVis}}"
+                                                   SourceOffset="16 0"
+                                                   TargetOffset="16 0"
+                                                   ArrowSize="9 9"
+                                                   Stroke="#38BDF8"
+                                                   StrokeThickness="2.5" />
                             </DataTemplate>
                         </nodify:NodifyEditor.ConnectionTemplate>
 
-                        <!-- PENDING CONNECTION -->
+                        <!-- PENDING CONNECTION (Interactive wire dragging with snapping) -->
                         <nodify:NodifyEditor.PendingConnectionTemplate>
                             <DataTemplate DataType="{x:Type vm:PendingConnectionViewModel}">
-                                <nodify:PendingConnection SourceAnchor="{Binding Source.Anchor}"
-                                                          IsVisible="{Binding IsVisible}"
+                                <nodify:PendingConnection Source="{Binding Source, Mode=OneWayToSource}"
+                                                          Target="{Binding Target, Mode=OneWayToSource}"
+                                                          StartedCommand="{Binding StartCommand}"
+                                                          CompletedCommand="{Binding FinishCommand}"
+                                                          AllowOnlyConnectors="True"
+                                                          EnablePreview="True"
+                                                          EnableSnapping="True"
+                                                          Direction="Forward"
                                                           Stroke="#60A5FA"
                                                           StrokeThickness="2.5"
                                                           StrokeDashArray="4 2" />
@@ -531,28 +578,26 @@
                             <TextBlock Text="{Binding ZoomPercentText, Mode=OneWay}" Width="44" TextAlignment="Center" VerticalAlignment="Center" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
                             <Button Content="➕" Command="{Binding ZoomInCommand}" Style="{StaticResource ModernButton}" Padding="7,3" Margin="0,0,6,0" ToolTip="Приблизить холст" />
                             <Button Content="🎯 Сброс вида" Command="{Binding ResetViewportCommand}" Style="{StaticResource ModernButton}" Padding="8,3" Margin="0,0,6,0" ToolTip="Вернуть масштаб 100% в начало координат" />
-                            <Button Content="✨ Авто-раскладка DAG" Command="{Binding AutoLayoutGraphCommand}" Style="{StaticResource ModernButton}" Padding="8,3" Margin="0,0,6,0" ToolTip="Выровнять узлы по слоям зависимостей (Ctrl+L)" />
+                            <Button Content="✨ Авто-раскладка DAG" Command="{Binding AutoLayoutGraphCommand}" Style="{StaticResource ModernButton}" Padding="8,3" Margin="0,0,6,0" ToolTip="Умное выравнивание графа без пересечения нод (Ctrl+L)" />
                             <Button Content="🗺 Миникарта" Command="{Binding ToggleMinimapCommand}" Style="{StaticResource ModernButton}" Padding="8,3" ToolTip="Показать / скрыть миникарту" />
                         </StackPanel>
                     </Border>
 
-                    <!-- FIXED MINIMAP (Shows both Nodes and Folders perfectly!) -->
+                    <!-- FIXED MINIMAP (Shows both Nodes and Folders with exact sizes!) -->
                     <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16"
                             Visibility="{Binding IsMinimapVisible, Converter={StaticResource BoolToVis}}"
-                            Background="#F20E121B" BorderBrush="{StaticResource BorderLightBrush}" BorderThickness="1" CornerRadius="8" Width="220" Height="145" Padding="2">
+                            Background="#F20E121B" BorderBrush="{StaticResource BorderLightBrush}" BorderThickness="1" CornerRadius="8" Width="225" Height="150" Padding="2">
                         <nodify:Minimap ItemsSource="{Binding CanvasElements}"
                                         ItemContainerStyle="{StaticResource MinimapItemContainerStyle}"
                                         ViewportLocation="{Binding ViewportLocation, ElementName=Editor, Mode=TwoWay}"
                                         ViewportSize="{Binding ViewportSize, ElementName=Editor, Mode=OneWay}">
                             <nodify:Minimap.Resources>
-                                <!-- Minimap Folder Template (Transparent colored background area with border) -->
                                 <DataTemplate DataType="{x:Type vm:GroupViewModel}">
                                     <Border Background="{Binding ColorHex, Converter={StaticResource HexToBrush}, ConverterParameter=55}"
                                             BorderBrush="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
                                             BorderThickness="2"
                                             CornerRadius="6" />
                                 </DataTemplate>
-                                <!-- Minimap Node Template (Solid colored node block) -->
                                 <DataTemplate DataType="{x:Type vm:NodeViewModel}">
                                     <Border Background="{Binding Type, Converter={StaticResource TypeToColor}}"
                                             BorderBrush="#FFFFFF"
@@ -605,12 +650,12 @@
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="№" Binding="{Binding OrderIndex}" Width="45" IsReadOnly="True" />
                                         <DataGridCheckBoxColumn Header="Вкл" Binding="{Binding IsEnabled, UpdateSourceTrigger=PropertyChanged}" Width="48" />
-                                        <DataGridTextColumn Header="Название узла" Binding="{Binding Title, UpdateSourceTrigger=PropertyChanged}" Width="190" />
-                                        <DataGridTextColumn Header="Тип операции" Binding="{Binding TypeDisplayName, Mode=OneWay}" Width="140" IsReadOnly="True" />
-                                        <DataGridTextColumn Header="Параметры / Команда" Binding="{Binding SummaryText, Mode=OneWay}" Width="*" IsReadOnly="True" />
-                                        <DataGridTextColumn Header="Режим входов" Binding="{Binding MultiInputBadge, Mode=OneWay}" Width="125" IsReadOnly="True" />
-                                        <DataGridTextColumn Header="Статус" Binding="{Binding StateText, Mode=OneWay}" Width="110" IsReadOnly="True" />
-                                        <DataGridTextColumn Header="Время (мс)" Binding="{Binding ExecutionDurationMs, Mode=OneWay}" Width="85" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="Название узла" Binding="{Binding Title, UpdateSourceTrigger=PropertyChanged}" Width="180" />
+                                        <DataGridTextColumn Header="Тип операции" Binding="{Binding TypeDisplayName, Mode=OneWay}" Width="150" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="Выполняемое действие / Программа" Binding="{Binding PrimaryActionTitle, Mode=OneWay}" Width="220" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="Подробности / Аргументы" Binding="{Binding SecondaryDetailText, Mode=OneWay}" Width="*" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="Статус" Binding="{Binding StateText, Mode=OneWay}" Width="100" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="Время (мс)" Binding="{Binding ExecutionDurationMs, Mode=OneWay}" Width="80" IsReadOnly="True" />
                                     </DataGrid.Columns>
                                 </DataGrid>
                             </Grid>
@@ -802,37 +847,48 @@
                                 </DockPanel>
                             </Border>
 
-                            <CheckBox Content="Узел активен (Включен в план)" IsChecked="{Binding SelectedNode.IsEnabled}" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <StackPanel Visibility="{Binding SelectedNode.CanModifyInputs, Converter={StaticResource BoolToVis}}">
+                                <CheckBox Content="Узел активен (Включен в план)" IsChecked="{Binding SelectedNode.IsEnabled}" FontWeight="SemiBold" Margin="0,0,0,10" />
 
-                            <TextBlock Text="Название узла:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                            <TextBox Text="{Binding SelectedNode.Title, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                                <TextBlock Text="Название узла:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                <TextBox Text="{Binding SelectedNode.Title, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
-                            <TextBlock Text="Описание / Заметка:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                            <TextBox Text="{Binding SelectedNode.Description, UpdateSourceTrigger=PropertyChanged}" Height="42" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <TextBlock Text="Описание / Заметка:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                <TextBox Text="{Binding SelectedNode.Description, UpdateSourceTrigger=PropertyChanged}" Height="42" TextWrapping="Wrap" Margin="0,0,0,8" />
 
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="90" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                    <TextBlock Text="Родительская папка:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <ComboBox ItemsSource="{Binding AvailableGroupOptions}"
-                                              SelectedValue="{Binding SelectedNode.GroupId}"
-                                              SelectedValuePath="Id"
-                                              DisplayMemberPath="Title" />
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="90" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                        <TextBlock Text="Родительская папка:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                        <ComboBox ItemsSource="{Binding AvailableGroupOptions}"
+                                                  SelectedValue="{Binding SelectedNode.GroupId}"
+                                                  SelectedValuePath="Id"
+                                                  DisplayMemberPath="Title" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="Порядок №:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding SelectedNode.OrderIndex, UpdateSourceTrigger=PropertyChanged}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="Логика объединения входов (Multi-Input):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                <ComboBox SelectedValue="{Binding SelectedNode.MultiInputMode}" SelectedValuePath="Tag" Margin="0,0,0,12">
+                                    <ComboBoxItem Content="AND: Ждать ВСЕ входы (WaitAll)" Tag="{x:Static models:MultiInputMode.WaitAll}" />
+                                    <ComboBoxItem Content="OR: Срабатывать от ЛЮБОГО входа (WaitAny)" Tag="{x:Static models:MultiInputMode.WaitAny}" />
+                                </ComboBox>
+                            </StackPanel>
+
+                            <!-- TYPE-SPECIFIC: START ENTRY POINT -->
+                            <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
+                                    Visibility="{Binding SelectedNode.Type, Converter={StaticResource NodeTypeToVis}, ConverterParameter={x:Static models:StartupNodeType.Start}}">
+                                <StackPanel>
+                                    <TextBlock Text="🚀 Единая точка входа системы" FontWeight="Bold" FontSize="12" Foreground="#38BDF8" Margin="0,0,0,6" />
+                                    <TextBlock Text="Этот системный узел является корнем графа. При старте профиля выполнение начинается отсюда и идет по всем стрелкам, подключенным к порту «🚀 Старт потока»." FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Text="Порядок №:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding SelectedNode.OrderIndex, UpdateSourceTrigger=PropertyChanged}" />
-                                </StackPanel>
-                            </Grid>
-
-                            <TextBlock Text="Логика объединения входов (Multi-Input):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                            <ComboBox SelectedValue="{Binding SelectedNode.MultiInputMode}" SelectedValuePath="Tag" Margin="0,0,0,12">
-                                <ComboBoxItem Content="AND: Ждать ВСЕ входы (WaitAll)" Tag="{x:Static models:MultiInputMode.WaitAll}" />
-                                <ComboBoxItem Content="OR: Срабатывать от ЛЮБОГО входа (WaitAny)" Tag="{x:Static models:MultiInputMode.WaitAny}" />
-                            </ComboBox>
+                            </Border>
 
                             <!-- TYPE-SPECIFIC: PROCESS -->
                             <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
@@ -903,7 +959,7 @@
                             <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
                                     Visibility="{Binding SelectedNode.Type, Converter={StaticResource NodeTypeToVis}, ConverterParameter={x:Static models:StartupNodeType.Notification}}">
                                 <StackPanel>
-                                    <TextBlock Text="🔔 Центр событий Windows" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
+                                    <TextBlock Text="🔔 Центр уведомлений Windows" FontWeight="Bold" FontSize="12" Margin="0,0,0,8" />
                                     <TextBlock Text="Заголовок уведомления:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
                                     <TextBox Text="{Binding SelectedNode.NotificationTitle, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
                                     <TextBlock Text="Текст сообщения:" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
@@ -1055,7 +1111,6 @@
                             <TextBlock Text="Предварительная задержка папки (мс):" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
                             <TextBox Text="{Binding SelectedGroup.GroupDelayMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12" />
 
-                            <!-- Folder Actions & Member Management -->
                             <Border Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,8">
@@ -1107,13 +1162,13 @@
                                 Visibility="{Binding HasNothingSelected, Converter={StaticResource BoolToVis}}">
                             <StackPanel>
                                 <TextBlock Text="💡 Подсказка по работе" FontWeight="Bold" FontSize="12" Foreground="#60A5FA" Margin="0,0,0,6" />
-                                <TextBlock Text="• Нажмите ПКМ в любом месте холста для быстрого создания узлов и папок прямо под курсором." FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
-                                <TextBlock Text="• Перетащите любой узел внутрь папки, чтобы автоматически привязать его к ней." FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                                <TextBlock Text="• В начале каждого профиля находится узел «🚀 Старт системы (Точка входа)» — тяните стрелки от него к стартовым задачам." FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                <TextBlock Text="• Нажмите ПКМ в любом месте холста для быстрого создания узлов и папок прямо под курсором." FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
                                 <TextBlock Text="Горячие клавиши:" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,4" />
                                 <TextBlock Text="• F5 — Запустить выполнение графа" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
                                 <TextBlock Text="• Ctrl+S — Сохранить профиль" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
                                 <TextBlock Text="• Ctrl+D — Дублировать выбранный узел" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
-                                <TextBlock Text="• Ctrl+L — Авто-раскладка графа (DAG)" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                                <TextBlock Text="• Ctrl+L — Умная раскладка графа (DAG)" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
                                 <TextBlock Text="• Delete — Удалить выбранный узел/папку" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
                             </StackPanel>
                         </Border>

@@ -47,6 +47,7 @@ public class NodeTypeToColorConverter : IValueConverter
     private static readonly SolidColorBrush LoadGuardBrush = new((Color)ColorConverter.ConvertFromString("#0D9488"));
     private static readonly SolidColorBrush GateBrush = new((Color)ColorConverter.ConvertFromString("#EA580C"));
     private static readonly SolidColorBrush PromptBrush = new((Color)ColorConverter.ConvertFromString("#4F46E5"));
+    private static readonly SolidColorBrush StartBrush = new((Color)ColorConverter.ConvertFromString("#0284C7"));
 
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
@@ -62,6 +63,7 @@ public class NodeTypeToColorConverter : IValueConverter
                 StartupNodeType.LoadGuard => LoadGuardBrush,
                 StartupNodeType.Gate => GateBrush,
                 StartupNodeType.UserPrompt => PromptBrush,
+                StartupNodeType.Start => StartBrush,
                 _ => PromptBrush
             };
         }
@@ -112,6 +114,7 @@ public class NodeTypeToIconConverter : IValueConverter
                 StartupNodeType.LoadGuard => "🛡",
                 StartupNodeType.Gate => "⚡",
                 StartupNodeType.UserPrompt => "💬",
+                StartupNodeType.Start => "🚀",
                 _ => "📦"
             };
         }
